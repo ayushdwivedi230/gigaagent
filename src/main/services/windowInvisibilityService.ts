@@ -74,6 +74,7 @@ export function detectGhostSupport(platform: string = process.platform, release:
 
 export class WindowInvisibilityService {
   private win: BrowserWindow | null = null;
+  private readonly auxiliaryWindows = new Set<BrowserWindow>();
   private enabled: boolean = true;
   private lastAppliedAt: string = '';
   private lastError?: string;
@@ -148,6 +149,36 @@ export class WindowInvisibilityService {
   }
 
   /**
+   * Registers an auxiliary floating window (e.g. Quick Action overlay) so Ghost Mode
+   * capture-exclusion stays synchronized with the main window.
+   */
+  attachAuxiliary(win: BrowserWindow): void {
+    if (this.isDisposed || win.isDestroyed()) return;
+    this.auxiliaryWindows.add(win);
+    if (this.support.supported && typeof win.setContentProtection === 'function') {
+      try {
+        win.setContentProtection(this.enabled);
+      } catch {}
+    }
+    win.once('closed', () => {
+      this.auxiliaryWindows.delete(win);
+    });
+  }
+
+  private syncAuxiliaryWindows(enable: boolean): void {
+    if (!this.support.supported) return;
+    for (const aux of this.auxiliaryWindows) {
+      if (aux.isDestroyed()) {
+        this.auxiliaryWindows.delete(aux);
+        continue;
+      }
+      try {
+        if (typeof aux.setContentProtection === 'function') aux.setContentProtection(enable);
+      } catch {}
+    }
+  }
+
+  /**
    * Retrieves the native OS window handle (HWND on Windows, NSView/NSWindow on macOS).
    */
   getHwnd(): bigint | number | null {
@@ -196,6 +227,7 @@ export class WindowInvisibilityService {
         throw new Error('This Electron build does not expose setContentProtection.');
       }
       this.win.setContentProtection(enable);
+      this.syncAuxiliaryWindows(enable);
 
       // On macOS: ensure the window stays excluded across all virtual desktops / spaces
       if (platform === 'darwin' && typeof this.win.setVisibleOnAllWorkspaces === 'function') {
@@ -246,6 +278,7 @@ export class WindowInvisibilityService {
       if (typeof this.win.setContentProtection === 'function') {
         this.win.setContentProtection(true);
       }
+      this.syncAuxiliaryWindows(true);
       if (this.state !== 'active') {
         this.state = 'active';
         this.lastError = undefined;
@@ -302,6 +335,7 @@ export class WindowInvisibilityService {
   destroy(): void {
     this.isDisposed = true;
     this.cleanupListeners();
+    this.auxiliaryWindows.clear();
     this.win = null;
   }
 }

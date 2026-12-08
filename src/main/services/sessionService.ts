@@ -19,6 +19,7 @@ import type { TranscriptSource } from './transcriptSource';
 export interface SessionServiceDeps {
   repository: SessionRepository;
   createSource: (mode: SessionMode, sourceKind?: SourceKind) => TranscriptSource;
+  enrichSegment?: (segment: TranscriptSegment) => TranscriptSegment;
   now?: () => Date;
   newId?: () => string;
 }
@@ -44,12 +45,14 @@ export class SessionService {
   private readonly listeners = new Set<Listener>();
   private readonly repository: SessionRepository;
   private readonly createSource: (mode: SessionMode, sourceKind?: SourceKind) => TranscriptSource;
+  private readonly enrichSegment: ((segment: TranscriptSegment) => TranscriptSegment) | undefined;
   private readonly now: () => Date;
   private readonly newId: () => string;
 
   constructor(deps: SessionServiceDeps) {
     this.repository = deps.repository;
     this.createSource = deps.createSource;
+    this.enrichSegment = deps.enrichSegment;
     this.now = deps.now ?? (() => new Date());
     this.newId = deps.newId ?? (() => globalThis.crypto.randomUUID());
   }
@@ -208,11 +211,12 @@ export class SessionService {
   private handleSegment(active: ActiveSession, raw: RawSegment): void {
     // Ignore anything a source emits after its session ended.
     if (this.active !== active || this.paused) return;
-    const segment: TranscriptSegment = {
+    const baseSegment: TranscriptSegment = {
       ...raw,
       speaker: raw.speaker || 'user',
       sessionId: active.summary.id,
     };
+    const segment = this.enrichSegment ? this.enrichSegment(baseSegment) : baseSegment;
     this.repository.upsertSegment(segment);
     if (segment.isFinal && !active.finalIds.has(segment.id)) {
       active.finalIds.add(segment.id);

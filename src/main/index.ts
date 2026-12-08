@@ -2,7 +2,16 @@ import path from 'node:path';
 import { app, globalShortcut, safeStorage, session as electronSession, systemPreferences } from 'electron';
 import type { BrowserWindow } from 'electron';
 import { registerIpc } from './ipc';
-import { APP_ID, APP_NAME, applyWindowMode, createMainWindow, isAppUrl, setAlwaysOnTop } from './window';
+import {
+  APP_ID,
+  APP_NAME,
+  applyWindowMode,
+  createMainWindow,
+  createQuickActionWindow,
+  isAppUrl,
+  positionQuickActionWindow,
+  setAlwaysOnTop,
+} from './window';
 import { DemoTranscriptSource } from './services/demoTranscriptSource';
 import { MicrophoneTranscriptSource } from './services/microphoneTranscriptSource';
 import { SystemAudioTranscriptSource } from './services/systemAudioTranscriptSource';
@@ -19,10 +28,16 @@ import { ScreenContextManager } from './services/screenContextManager';
 import { DiagnosticsService } from './services/diagnosticsService';
 import { WindowInvisibilityService } from './services/windowInvisibilityService';
 import { DecoyCursorService } from './services/decoyCursorService';
+import { QuickActionController } from './services/quickActionController';
+import { ShortcutManager } from './services/shortcutManager';
+import { StartupService } from './services/startupService';
+import { attachBrowserWindowFocusProtection, FocusProtectionService } from './services/focusProtectionService';
+import { WindowLifecycleController } from './services/windowLifecycle';
 import { initDiagnosticsLogger, logDiag } from './services/diagnosticsLogger';
 import type { Preferences, SessionSnapshot, ShortcutAction, WindowMode } from '@shared/types';
 
 let mainWindow: BrowserWindow | null = null;
+let quickActionWindow: BrowserWindow | null = null;
 let library: LibraryStore;
 let settingsService: SettingsService;
 let repository: SessionRepository;
@@ -31,6 +46,11 @@ let suggestionService: SuggestionService;
 let diagnosticsService: DiagnosticsService;
 let windowInvisibilityService: WindowInvisibilityService;
 let decoyCursorService: DecoyCursorService;
+let quickActionController: QuickActionController;
+let shortcutManager: ShortcutManager;
+let startupService: StartupService;
+let focusProtectionService: FocusProtectionService;
+let windowLifecycle: WindowLifecycleController;
 const systemAudioGate = new SystemAudioGate();
 const screenContextManager = new ScreenContextManager();
 const screenCaptureService = new ScreenCaptureService();
@@ -83,15 +103,19 @@ async function initServices(): Promise<void> {
 
   service = new SessionService({
     repository,
+    enrichSegment: (segment) => suggestionService?.attributeSegment(segment) ?? segment,
     createSource: (_mode, sourceKind) => {
+      const onUtteranceEnd = (info: { speaker: 'user' | 'system'; speakerId: string }): void => {
+        suggestionService?.handleUtteranceEnd(info.speakerId);
+      };
       if (sourceKind === 'microphone') {
-        return new MicrophoneTranscriptSource({ settingsService });
+        return new MicrophoneTranscriptSource({ settingsService, onUtteranceEnd });
       }
       if (sourceKind === 'system') {
-        return new SystemAudioTranscriptSource({ settingsService });
+        return new SystemAudioTranscriptSource({ settingsService, onUtteranceEnd });
       }
       if (sourceKind === 'both') {
-        return new CompositeTranscriptSource({ settingsService });
+        return new CompositeTranscriptSource({ settingsService, onUtteranceEnd });
       }
       return new DemoTranscriptSource();
     },
@@ -112,6 +136,7 @@ async function initServices(): Promise<void> {
     },
     getTranscriptText: (sessionId) => service.getTranscriptText(sessionId),
     onUsage: (usage) => diagnosticsService?.setAiUsage(usage),
+    onSpeakerStateChange: (snapshot) => service?.emitEvent({ type: 'speaker-intelligence', snapshot }),
   });
 
   diagnosticsService.setExtrasProvider(() => ({
@@ -124,6 +149,8 @@ async function initServices(): Promise<void> {
       memoryMb: Math.round((m.memory?.workingSetSize ?? 0) / 1024),
       cpuPercent: Math.round((m.cpu?.percentCPUUsage ?? 0) * 10) / 10,
     })),
+    speakerIntelligence: suggestionService?.getSpeakerState(),
+    focusProtection: focusProtectionService?.getStatus(),
   }));
 
   service.subscribe((event) => {
@@ -247,37 +274,81 @@ function configurePermissions(win: BrowserWindow): void {
 // ───────────────────────── Global shortcuts & window modes ─────────────────────────
 
 function showWindow(): void {
+  if (windowLifecycle) {
+    windowLifecycle.show();
+    return;
+  }
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  mainWindow.setSkipTaskbar(true);
+  mainWindow.showInactive();
 }
 
 function sendShortcut(action: ShortcutAction): void {
-  showWindow();
+  if (action === 'quick-ask' && mainWindow && !mainWindow.isDestroyed()) {
+    focusProtectionService?.enterTypingMode(mainWindow);
+  } else {
+    showWindow();
+  }
   service?.emitEvent({ type: 'shortcut', action });
 }
 
 /** (Re)registers the user's global shortcuts. Conflicts are reported, never fatal. */
 function registerShortcuts(prefs: Preferences): void {
-  globalShortcut.unregisterAll();
-  const bind = (accelerator: string, label: string, run: () => void): void => {
-    if (!accelerator) return;
-    try {
-      if (!globalShortcut.register(accelerator, run)) {
-        diagnosticsService?.recordError('LIFECYCLE', `The shortcut ${accelerator} (${label}) is already used by another app. Choose a different one in Settings → Shortcuts.`);
-      }
-    } catch (err) {
-      diagnosticsService?.recordError('LIFECYCLE', `The shortcut for "${label}" could not be registered.`, String(err));
-    }
-  };
-  bind(prefs.shortcuts.toggleWindow, 'Show / hide GigaAgent', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isVisible() && mainWindow.isFocused()) mainWindow.hide();
-    else showWindow();
-  });
-  bind(prefs.shortcuts.quickAsk, 'Quick ask', () => sendShortcut('quick-ask'));
-  bind(prefs.shortcuts.captureScreen, 'Capture screen context', () => sendShortcut('capture-screen'));
+  if (!shortcutManager) {
+    shortcutManager = new ShortcutManager({
+      api: globalShortcut,
+      onError: (message, detail) => {
+        diagnosticsService?.recordError('LIFECYCLE', message, detail);
+        service?.emitEvent({ type: 'error', error: { code: 'BUSY', message } });
+      },
+    });
+  }
+  shortcutManager.registerAll([
+    {
+      key: 'quickAction',
+      accelerator: prefs.shortcuts.quickAction,
+      label: 'Quick Action overlay',
+      onTrigger: () => {
+        quickActionController?.toggleOverlay();
+      },
+    },
+    {
+      key: 'toggleWindow',
+      accelerator: prefs.shortcuts.toggleWindow,
+      label: 'Show / hide GigaAgent',
+      onTrigger: () => {
+        windowLifecycle?.toggleVisibility();
+      },
+    },
+    {
+      key: 'quickAsk',
+      accelerator: prefs.shortcuts.quickAsk,
+      label: 'Quick ask',
+      onTrigger: () => sendShortcut('quick-ask'),
+    },
+    {
+      key: 'focusInput',
+      accelerator: prefs.shortcuts.focusInput,
+      label: 'Focus prompt (Typing Mode)',
+      onTrigger: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (focusProtectionService?.isTypingMode()) {
+          focusProtectionService.exitTypingMode(mainWindow);
+        } else {
+          windowLifecycle?.show();
+          focusProtectionService?.enterTypingMode(mainWindow);
+          service?.emitEvent({ type: 'shortcut', action: 'quick-ask' });
+        }
+      },
+    },
+    {
+      key: 'captureScreen',
+      accelerator: prefs.shortcuts.captureScreen,
+      label: 'Capture screen context',
+      onTrigger: () => sendShortcut('capture-screen'),
+    },
+  ]);
 }
 
 function currentMode(): WindowMode {
@@ -327,6 +398,94 @@ if (!app.requestSingleInstanceLock()) {
     const win = createMainWindow({ layout: prefs.layout, contentProtection: windowInvisibilityService.isEnabled() });
     mainWindow = win;
     windowInvisibilityService.attach(win);
+
+    focusProtectionService = new FocusProtectionService({
+      onTypingChange: (active) => service?.emitEvent({ type: 'typing-mode', active }),
+    });
+    attachBrowserWindowFocusProtection(focusProtectionService, win, {
+      keepOnTop: currentMode() === 'compact' && prefs.layout.alwaysOnTop,
+    });
+
+    const qaWin = createQuickActionWindow({ contentProtection: windowInvisibilityService.isEnabled() });
+    quickActionWindow = qaWin;
+    windowInvisibilityService.attachAuxiliary(qaWin);
+    attachBrowserWindowFocusProtection(focusProtectionService, qaWin, {
+      keepOnTop: true,
+    });
+
+    windowLifecycle = new WindowLifecycleController({
+      getMainWindow: () => mainWindow,
+      getQuickActionWindow: () => quickActionWindow,
+      getWindowMode: currentMode,
+      getAlwaysOnTopPref: () => settingsService.getPreferences().layout.alwaysOnTop,
+      quitApp: () => app.quit(),
+      focusProtection: focusProtectionService,
+    });
+
+    startupService = new StartupService({
+      api: app,
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      execPath: app.getPath('exe'),
+      appPath: app.getAppPath(),
+    });
+    if (app.isPackaged) {
+      const startupRes = startupService.setEnabled(settingsService.getSettings().startWithWindows ?? false);
+      if (!startupRes.ok && startupRes.error) {
+        logDiag('Lifecycle', 'Failed to sync Windows startup registration', { error: startupRes.error });
+      }
+    }
+
+    quickActionController = new QuickActionController({
+      getOverlayWindow: () =>
+        quickActionWindow && !quickActionWindow.isDestroyed()
+          ? {
+              isDestroyed: () => quickActionWindow!.isDestroyed(),
+              isVisible: () => quickActionWindow!.isVisible(),
+              show: () => quickActionWindow!.show(),
+              showInactive: () => focusProtectionService?.showInactive(quickActionWindow!) ?? quickActionWindow!.showInactive(),
+              hide: () => quickActionWindow!.hide(),
+              focus: () => quickActionWindow!.focus(),
+              setHeight: (h) => {
+                if (quickActionWindow && !quickActionWindow.isDestroyed()) {
+                  const bounds = quickActionWindow.getBounds();
+                  quickActionWindow.setBounds({ ...bounds, height: h }, false);
+                }
+              },
+              positionForOpen: () => {
+                if (quickActionWindow && !quickActionWindow.isDestroyed()) {
+                  positionQuickActionWindow(quickActionWindow);
+                }
+              },
+            }
+          : null,
+      getMainWindow: () => mainWindow,
+      sendToMain: (event) => service.emitEvent(event),
+      sendToOverlay: (event) => service.emitEvent(event),
+      getSessionSnapshot: () => service.getSnapshot(),
+      hasTranscriptText: () => service.getTranscriptText().trim().length > 0,
+      getPendingScreenshot: () => screenContextManager.getPending(),
+      getConfirmedScreenshot: () => screenContextManager.getConfirmed(),
+      hasGeminiKey: () => Boolean(settingsService.getEffectiveGeminiKey()),
+      getPrivacyFlags: () => {
+        const p = settingsService.getPreferences().privacy;
+        return { allowCloudAi: p.allowCloudAi, allowCloudScreenshots: p.allowCloudScreenshots };
+      },
+    });
+
+    qaWin.on('show', () => quickActionController.syncVisibility(true));
+    qaWin.on('hide', () => quickActionController.syncVisibility(false));
+    qaWin.on('close', (event) => {
+      if (!windowLifecycle.isQuitting() && mainWindow && !mainWindow.isDestroyed()) {
+        event.preventDefault();
+        qaWin.hide();
+      }
+    });
+    qaWin.on('closed', () => {
+      quickActionWindow = null;
+      quickActionController?.syncVisibility(false);
+    });
+
     configurePermissions(win);
     trackBounds(win);
     registerShortcuts(prefs);
@@ -343,6 +502,11 @@ if (!app.requestSingleInstanceLock()) {
       {
         library,
         decoyCursorService,
+        quickActionWindow: qaWin,
+        quickAction: quickActionController,
+        startupService,
+        focusProtection: focusProtectionService,
+        windowLifecycle,
         getDatabasePath: () => (repository instanceof SqliteSessionRepository ? repository.getFilePath() : null),
         flushDatabase: () => repository.flush?.(),
         onSettingsChanged: (before) => {
@@ -351,12 +515,18 @@ if (!app.requestSingleInstanceLock()) {
           if (before.appearance.decoyCursor !== after.appearance.decoyCursor) {
             decoyCursorService?.setEnabled(after.appearance.decoyCursor ?? true);
           }
+          quickActionController?.broadcastState();
         },
         setWindowMode: (mode) => {
           decoyCursorService?.hide();
           applyWindowMode(win, mode, settingsService.getPreferences().layout);
+          focusProtectionService?.setKeepOnTop(win, mode === 'compact' && settingsService.getPreferences().layout.alwaysOnTop);
         },
-        setAlwaysOnTop: (value) => setAlwaysOnTop(win, value && currentMode() === 'compact'),
+        setAlwaysOnTop: (value) => {
+          const float = value && currentMode() === 'compact';
+          setAlwaysOnTop(win, float);
+          focusProtectionService?.setKeepOnTop(win, float);
+        },
       },
     );
 
@@ -376,6 +546,10 @@ if (!app.requestSingleInstanceLock()) {
 
     win.on('closed', () => {
       mainWindow = null;
+      if (quickActionWindow && !quickActionWindow.isDestroyed()) {
+        quickActionWindow.destroy();
+      }
+      quickActionWindow = null;
     });
   });
 
@@ -394,11 +568,20 @@ if (!app.requestSingleInstanceLock()) {
     if (isShuttingDown) return;
     event.preventDefault();
     isShuttingDown = true;
+    windowLifecycle?.markQuitting();
 
     logDiag('Lifecycle', 'Graceful shutdown initiated: releasing all resources...');
+    shortcutManager?.unregisterAll();
     globalShortcut.unregisterAll();
+    if (quickActionWindow && !quickActionWindow.isDestroyed()) {
+      try {
+        quickActionWindow.destroy();
+      } catch {}
+      quickActionWindow = null;
+    }
     systemAudioGate.disarm();
     suggestionService?.destroy();
+    focusProtectionService?.destroy();
     windowInvisibilityService?.destroy();
     decoyCursorService?.destroy();
     screenContextManager.clear();

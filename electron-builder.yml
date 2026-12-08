@@ -1,15 +1,36 @@
-# Windows packaging. Requires: npm i -D electron-builder   (not installed yet — needs your approval, see TOOL_REGISTRY.md)
 appId: com.gigaagent.desktop
 productName: GigaAgent
-directories: { output: release }
-files: ["out/**/*", "package.json"]
+copyright: Copyright © 2026 GigaAgent
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - "!tests/**/*"
+  - "!docs/**/*"
+  - "!src/**/*"
+  - "!**/*.map"
 asar: true
+asarUnpack:
+  - "**/*.node"
 win:
-  target: [{ target: nsis, arch: [x64] }]
-  # Add an icon at build/icon.ico and code-signing (certificateFile / Azure Trusted Signing) before distribution.
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: GigaAgent-Setup.exe
 nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
-  deleteAppDataOnUninstall: false   # user data (sessions.db, settings.json) is kept unless the user removes it
+  deleteAppDataOnUninstall: false
+  createStartMenuShortcut: true
+  createDesktopShortcut: false
   shortcutName: GigaAgent
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  artifactName: GigaAgent-Setup.exe
+  include: build/installer.nsh

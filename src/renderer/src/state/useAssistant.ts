@@ -14,6 +14,8 @@ import type {
   LibraryQuery,
   ModeToolId,
   Preferences,
+  QuickActionCommand,
+  QuickActionFeedback,
   Result,
   SaveLibraryItemRequest,
   ScreenshotData,
@@ -23,6 +25,8 @@ import type {
   SessionSummary,
   ShortcutAction,
   SourceKind,
+  SpeakerIntelligenceSnapshot,
+  SpeakerRole,
   SuggestionItem,
   TranscriptSearchHit,
   TranscriptSegment,
@@ -82,9 +86,19 @@ export interface AssistantState {
   micLabel: string | null;
   library: LibraryItem[];
   shortcut: { action: ShortcutAction; at: number } | null;
+  quickActionCommand: { command: QuickActionCommand; at: number } | null;
+  typingMode: boolean;
+  enterTypingMode: () => Promise<boolean>;
+  exitTypingMode: () => Promise<boolean>;
+  reportQuickActionFeedback: (feedback: QuickActionFeedback | null) => void;
+  speakerIntelligence: SpeakerIntelligenceSnapshot | null;
+  setSpeakerRole: (speakerId: string, role: SpeakerRole) => Promise<void>;
+  startSpeakerCalibration: (inPersonMode?: boolean) => Promise<void>;
+  finishSpeakerCalibration: (interviewerSpeakerId?: string) => Promise<void>;
+  setInPersonMode: (enabled: boolean) => Promise<void>;
 
-  start: (mode: SessionMode, source: SourceKind) => Promise<void>;
-  stop: () => Promise<void>;
+  start: (mode: SessionMode, source: SourceKind) => Promise<boolean>;
+  stop: () => Promise<boolean>;
   setPaused: (paused: boolean) => Promise<void>;
   view: (id: string) => Promise<void>;
   closeView: () => void;
@@ -120,11 +134,11 @@ export interface AssistantState {
   activeScreenshot: ScreenshotData | null;
   isCapturingScreen: boolean;
   loadScreenSources: () => Promise<void>;
-  captureScreen: (sourceId?: string) => Promise<void>;
-  confirmScreenshot: () => Promise<void>;
+  captureScreen: (sourceId?: string) => Promise<ScreenshotData | undefined>;
+  confirmScreenshot: () => Promise<boolean>;
   discardScreenshot: () => Promise<void>;
   clearScreenContext: () => Promise<void>;
-  analyzeScreen: (question: string) => Promise<void>;
+  analyzeScreen: (question: string) => Promise<SuggestionItem | undefined>;
 }
 
 let requestCounter = 0;
@@ -149,6 +163,9 @@ export function useAssistant(): AssistantState {
   const [micLabel, setMicLabel] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryItem[]>([]);
   const [shortcut, setShortcut] = useState<{ action: ShortcutAction; at: number } | null>(null);
+  const [quickActionCommand, setQuickActionCommand] = useState<{ command: QuickActionCommand; at: number } | null>(null);
+  const [typingMode, setTypingMode] = useState(false);
+  const [speakerIntelligence, setSpeakerIntelligence] = useState<SpeakerIntelligenceSnapshot | null>(null);
 
   const [screenSources, setScreenSources] = useState<DesktopSourceInfo[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState<string | undefined>(undefined);
@@ -176,7 +193,15 @@ export function useAssistant(): AssistantState {
       try {
         const result = await request;
         if (result.ok) return result.value;
-        if (!quiet && result.error.code !== 'CANCELLED') notify('error', result.error.message);
+    if (!quiet && result.error.code !== 'CANCELLED') {
+          notify('error', result.error.message);
+          api?.quickAction?.reportState({
+            isGenerating: Boolean(currentRequest.current),
+            isCapturingScreen: false,
+            hasTranscriptContext: liveRef.current.some((s) => s.isFinal && s.text.trim().length > 0),
+            feedback: { kind: 'error', text: result.error.message, at: Date.now() },
+          });
+        }
       } catch {
         if (!quiet) notify('error', UNREACHABLE);
       }
@@ -223,7 +248,12 @@ export function useAssistant(): AssistantState {
     }
     let disposed = false;
     void (async () => {
-      const [current, s, g] = await Promise.all([call(api.session.snapshot()), call(api.settings.get()), call(api.invisibility.getStatus(), true)]);
+      const [current, s, g, spk] = await Promise.all([
+        call(api.session.snapshot()),
+        call(api.settings.get()),
+        call(api.invisibility.getStatus(), true),
+        call(api.speaker.getState(), true),
+      ]);
       if (disposed) return;
       if (current) setSnapshot(current);
       if (s) {
@@ -231,6 +261,7 @@ export function useAssistant(): AssistantState {
         setWindowModeState(s.preferences.layout.expanded ? 'expanded' : 'compact');
       }
       if (g) setGhostStatus(g);
+      if (spk) setSpeakerIntelligence(spk);
       setReady(true);
       const activeCtx = await call(api.screen.getContext(), true);
       if (activeCtx && !disposed) setActiveScreenshot(activeCtx);
@@ -288,8 +319,23 @@ export function useAssistant(): AssistantState {
         case 'shortcut':
           setShortcut({ action: event.action, at: Date.now() });
           break;
+        case 'quick-action':
+          setQuickActionCommand({ command: event.command, at: Date.now() });
+          break;
+        case 'speaker-intelligence':
+          setSpeakerIntelligence(event.snapshot);
+          break;
+        case 'typing-mode':
+          setTypingMode(event.active);
+          break;
         case 'error':
           notify('error', event.error.message);
+          api?.quickAction?.reportState({
+            isGenerating: Boolean(currentRequest.current),
+            isCapturingScreen: false,
+            hasTranscriptContext: liveRef.current.some((s) => s.isFinal && s.text.trim().length > 0),
+            feedback: { kind: 'error', text: event.error.message, at: Date.now() },
+          });
           break;
       }
     });
@@ -300,6 +346,21 @@ export function useAssistant(): AssistantState {
       unsubscribe();
     };
   }, [call, notify, refreshHistory, refreshLibrary, refreshMicDevices, stopCapture]);
+
+  const enterTypingMode = useCallback(async () => {
+    if (!api?.window?.enterTypingMode) return false;
+    const res = await api.window.enterTypingMode();
+    if (res.ok) setTypingMode(res.value.active);
+    return res.ok && res.value.active;
+  }, []);
+
+  const exitTypingMode = useCallback(async () => {
+    if (!api?.window?.exitTypingMode) return false;
+    const res = await api.window.exitTypingMode();
+    if (res.ok) setTypingMode(res.value.active);
+    else setTypingMode(false);
+    return true;
+  }, []);
 
   const saveSettings = useCallback(
     async (updates: UpdateSettingsRequest) => {
@@ -358,10 +419,10 @@ export function useAssistant(): AssistantState {
   );
 
   const start = useCallback(
-    async (mode: SessionMode, source: SourceKind) => {
+    async (mode: SessionMode, source: SourceKind): Promise<boolean> => {
       if (!api) {
         notify('info', DESKTOP_REQUIRED_ERROR);
-        return;
+        return false;
       }
       setNotice(null);
       const onError = (err: Error): void => notify('error', err.message);
@@ -392,24 +453,39 @@ export function useAssistant(): AssistantState {
         else if (source === 'system') await system();
       } catch (cause) {
         stopCapture();
-        notify('error', cause instanceof Error ? cause.message : 'Audio capture could not start. Check your audio devices and permissions.');
-        return;
+        const message = cause instanceof Error ? cause.message : 'Audio capture could not start. Check your audio devices and permissions.';
+        notify('error', message);
+        api?.quickAction?.reportState({
+          isGenerating: Boolean(currentRequest.current),
+          isCapturingScreen: false,
+          hasTranscriptContext: liveRef.current.some((s) => s.isFinal && s.text.trim().length > 0),
+          feedback: { kind: 'error', text: message, at: Date.now() },
+        });
+        return false;
       }
       setMicLabel(audioCapture.activeDeviceLabel);
       void refreshMicDevices(); // labels become available once permission is granted
 
       const res = await call(api.session.start({ mode, source }));
-      if (!res) stopCapture();
-      else setAnnouncement(source === 'demo' ? 'Demo session started' : 'Recording started');
+      if (!res) {
+        stopCapture();
+        return false;
+      }
+      setAnnouncement(source === 'demo' ? 'Demo session started' : 'Recording started');
+      return true;
     },
     [call, notify, refreshMicDevices, stopCapture],
   );
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(async (): Promise<boolean> => {
     stopCapture();
-    if (!api) return;
+    if (!api) return false;
     const finished = await call(api.session.stop());
-    if (finished) setAnnouncement('Session stopped and saved to history');
+    if (finished) {
+      setAnnouncement('Session stopped and saved to history');
+      return true;
+    }
+    return false;
   }, [call, stopCapture]);
 
   const setPaused = useCallback(
@@ -606,10 +682,10 @@ export function useAssistant(): AssistantState {
   }, [call]);
 
   const captureScreen = useCallback(
-    async (sourceId?: string) => {
+    async (sourceId?: string): Promise<ScreenshotData | undefined> => {
       if (!api) {
         notify('info', DESKTOP_REQUIRED_ERROR);
-        return;
+        return undefined;
       }
       setIsCapturingScreen(true);
       try {
@@ -618,6 +694,7 @@ export function useAssistant(): AssistantState {
           setPendingScreenshot(shot);
           setAnnouncement('Screenshot captured. Review it before it is used.');
         }
+        return shot;
       } finally {
         setIsCapturingScreen(false);
       }
@@ -625,14 +702,16 @@ export function useAssistant(): AssistantState {
     [call, notify, selectedSourceId],
   );
 
-  const confirmScreenshot = useCallback(async () => {
-    if (!api || !pendingScreenshot) return;
+  const confirmScreenshot = useCallback(async (): Promise<boolean> => {
+    if (!api || !pendingScreenshot) return false;
     const res = await call(api.screen.confirm(pendingScreenshot.id));
     if (res?.confirmed) {
       setActiveScreenshot(pendingScreenshot);
       setPendingScreenshot(null);
       setAnnouncement('Screenshot attached as context');
+      return true;
     }
+    return false;
   }, [call, pendingScreenshot]);
 
   const discardScreenshot = useCallback(async () => {
@@ -652,10 +731,66 @@ export function useAssistant(): AssistantState {
 
   const analyzeScreen = useCallback(
     async (question: string) => {
-      await generate(question, (requestId) => api!.screen.analyze({ question, mode: modeRef.current, requestId }));
+      return generate(question, (requestId) => api!.screen.analyze({ question, mode: modeRef.current, requestId }));
     },
     [generate],
   );
+
+  const setSpeakerRole = useCallback(
+    async (speakerId: string, role: SpeakerRole) => {
+      if (!api) return;
+      const updated = await call(api.speaker.setRole(speakerId, role));
+      if (updated) setSpeakerIntelligence(updated);
+    },
+    [call],
+  );
+
+  const startSpeakerCalibration = useCallback(
+    async (inPersonMode?: boolean) => {
+      if (!api) return;
+      const updated = await call(api.speaker.startCalibration(inPersonMode !== undefined ? { inPersonMode } : undefined));
+      if (updated) setSpeakerIntelligence(updated);
+    },
+    [call],
+  );
+
+  const finishSpeakerCalibration = useCallback(
+    async (interviewerSpeakerId?: string) => {
+      if (!api) return;
+      const updated = await call(api.speaker.finishCalibration(interviewerSpeakerId));
+      if (updated) setSpeakerIntelligence(updated);
+    },
+    [call],
+  );
+
+  const setInPersonMode = useCallback(
+    async (enabled: boolean) => {
+      if (!api) return;
+      const updated = await call(api.speaker.setInPersonMode(enabled));
+      if (updated) setSpeakerIntelligence(updated);
+    },
+    [call],
+  );
+
+  const reportQuickActionFeedback = useCallback(
+    (feedback: QuickActionFeedback | null) => {
+      api?.quickAction?.reportState({
+        isGenerating: pendingCount > 0 && streaming !== null,
+        isCapturingScreen,
+        hasTranscriptContext: liveSegments.some((s) => s.isFinal && s.text.trim().length > 0),
+        feedback,
+      });
+    },
+    [isCapturingScreen, liveSegments, pendingCount, streaming],
+  );
+
+  useEffect(() => {
+    api?.quickAction?.reportState({
+      isGenerating: pendingCount > 0 && streaming !== null,
+      isCapturingScreen,
+      hasTranscriptContext: liveSegments.some((s) => s.isFinal && s.text.trim().length > 0),
+    });
+  }, [isCapturingScreen, liveSegments, pendingCount, streaming]);
 
   return {
     ready,
@@ -677,6 +812,16 @@ export function useAssistant(): AssistantState {
     micLabel,
     library,
     shortcut,
+    quickActionCommand,
+    typingMode,
+    enterTypingMode,
+    exitTypingMode,
+    reportQuickActionFeedback,
+    speakerIntelligence,
+    setSpeakerRole,
+    startSpeakerCalibration,
+    finishSpeakerCalibration,
+    setInPersonMode,
     start,
     stop,
     setPaused,

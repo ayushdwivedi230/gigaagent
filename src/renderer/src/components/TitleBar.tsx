@@ -10,11 +10,12 @@ interface TitleBarProps {
   windowMode: WindowMode;
   onToggleWindowMode: () => void;
   onOpenSettings: () => void;
+  onHide: () => void;
   onMinimize: () => void;
-  onClose: () => void;
+  onExit: () => void;
 }
 
-export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMode, onToggleWindowMode, onOpenSettings, onMinimize, onClose }: TitleBarProps) {
+export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMode, onToggleWindowMode, onOpenSettings, onHide, onMinimize, onExit }: TitleBarProps) {
   const state: GhostState = ghost?.state ?? (ghost?.enabled ? 'active' : 'off');
   const unavailable = state === 'unsupported' || !ghost;
   const expanded = windowMode === 'expanded';
@@ -57,11 +58,15 @@ export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMod
           <Icon name="settings" />
         </button>
         <span className="titlebar__sep" aria-hidden="true" />
+        <button type="button" className="icon-btn" onClick={onHide} aria-label="Hide window (Ctrl+Shift+G)" title="Hide window (keeps GigaAgent running — Ctrl+Shift+G)">
+          <Icon name="eyeOff" size={15} />
+        </button>
         <button type="button" className="icon-btn" onClick={onMinimize} aria-label="Minimise window" title="Minimise">
           <Icon name="minimize" />
         </button>
-        <button type="button" className="icon-btn icon-btn--close" onClick={onClose} aria-label="Close GigaAgent" title="Close">
-          <Icon name="close" />
+        <button type="button" className="exit-pill" onClick={onExit} aria-label="Exit GigaAgent" title="Exit GigaAgent completely">
+          <Icon name="power" size={13} />
+          <span>Exit</span>
         </button>
       </div>
     </header>

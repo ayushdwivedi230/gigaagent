@@ -1,4 +1,4 @@
-import { ANSWER_ACTIONS, ANSWER_FORMATS, err, LIBRARY_KINDS, MODE_TOOL_IDS, ok, SESSION_MODES, SOURCE_KINDS, SPEAKING_TARGETS } from './types';
+import { ANSWER_ACTIONS, ANSWER_FORMATS, err, LIBRARY_KINDS, MODE_TOOL_IDS, ok, SESSION_MODES, SOURCE_KINDS, SPEAKER_ROLES, SPEAKING_TARGETS } from './types';
 import type {
   AskOptions,
   ExportSessionRequest,
@@ -8,6 +8,7 @@ import type {
   SaveLibraryItemRequest,
   SessionMode,
   SourceKind,
+  SpeakerRole,
   StartSessionRequest,
 } from './types';
 
@@ -148,4 +149,21 @@ export function parseExportRequest(input: unknown): Result<ExportSessionRequest>
 /** Escapes LIKE wildcards so user search text is always matched literally. */
 export function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+const SPEAKER_ID_PATTERN = /^(mic|sys):[A-Za-z0-9_-]{1,32}$/;
+
+export function parseSpeakerId(input: unknown): Result<string> {
+  if (typeof input !== 'string' || !SPEAKER_ID_PATTERN.test(input.trim())) {
+    return err('INVALID_REQUEST', 'Invalid speaker identifier.');
+  }
+  return ok(input.trim());
+}
+
+export function parseSetSpeakerRole(input: unknown): Result<{ speakerId: string; role: SpeakerRole }> {
+  if (!isRecord(input)) return err('INVALID_REQUEST', 'Speaker role request was malformed.');
+  const speakerId = parseSpeakerId(input.speakerId);
+  if (!speakerId.ok) return speakerId;
+  if (!inList(input.role, SPEAKER_ROLES)) return err('INVALID_REQUEST', 'Invalid speaker role.');
+  return ok({ speakerId: speakerId.value, role: input.role });
 }

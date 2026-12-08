@@ -16,6 +16,49 @@ export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 export type SpeakerKind = 'user' | 'system';
 
+export const SPEAKER_ROLES = ['SELF', 'INTERVIEWER', 'OTHER', 'UNKNOWN'] as const;
+export type SpeakerRole = (typeof SPEAKER_ROLES)[number];
+
+export const INTERVIEW_TURN_STATES = [
+  'IDLE',
+  'LISTENING_TO_INTERVIEWER',
+  'INTERVIEWER_SPEAKING',
+  'QUESTION_PENDING',
+  'QUESTION_COMPLETE',
+  'GENERATING_ANSWER',
+  'SELF_SPEAKING',
+  'WAITING_FOR_NEXT_QUESTION',
+  'UNKNOWN_SPEAKER',
+] as const;
+export type InterviewTurnState = (typeof INTERVIEW_TURN_STATES)[number];
+
+export interface DetectedSpeakerInfo {
+  speakerId: string;
+  audioSource: 'mic' | 'system';
+  diarizedIndex: number | null;
+  role: SpeakerRole;
+  confidence: number;
+  utteranceCount: number;
+  lastSpokenAt: number;
+  sampleText: string;
+}
+
+export interface SpeakerIntelligenceSnapshot {
+  state: InterviewTurnState;
+  mode: SessionMode;
+  inPersonMode: boolean;
+  calibrationActive: boolean;
+  interviewerSpeakerId: string | null;
+  selfSpeakerId: string | null;
+  autoAssignFirstExternal: boolean;
+  activeSpeakerRole: SpeakerRole;
+  activeSpeakerId: string | null;
+  activeSpeakerConfidence: number;
+  pendingQuestionText: string | null;
+  lastClassificationReason: string | null;
+  speakers: DetectedSpeakerInfo[];
+}
+
 export type SessionStatus = 'idle' | 'starting' | 'active' | 'stopping';
 
 export interface StartSessionRequest {
@@ -190,10 +233,22 @@ export interface PrivacySettings {
   allowCloudTranscription: boolean;
 }
 
+export interface FocusProtectionStatus {
+  active: boolean;
+  typingMode: boolean;
+  platform: string;
+  backend: string;
+  nativeHooked: boolean;
+  hasSavedForeground: boolean;
+  detail: string;
+}
+
 export interface ShortcutSettings {
   toggleWindow: string;
   quickAsk: string;
   captureScreen: string;
+  quickAction: string;
+  focusInput: string;
 }
 
 export interface WindowBounds {
@@ -238,6 +293,7 @@ export interface AppSettings {
   geminiApiKey?: string;
   sttProvider: 'deepgram' | 'google' | 'mock';
   screenShareInvisibility?: boolean;
+  startWithWindows?: boolean;
   preferences?: Preferences;
 }
 
@@ -252,6 +308,7 @@ export interface ClientSettings {
   maskedSttKey?: string;
   maskedGeminiKey?: string;
   screenShareInvisibility: boolean;
+  startWithWindows: boolean;
   preferences: Preferences;
   credentialStorage: CredentialStorage;
 }
@@ -261,6 +318,7 @@ export interface UpdateSettingsRequest {
   sttApiKey?: string;
   geminiApiKey?: string;
   screenShareInvisibility?: boolean;
+  startWithWindows?: boolean;
   preferences?: DeepPartial<Preferences>;
 }
 
@@ -317,7 +375,37 @@ export interface ExportSessionRequest {
 }
 
 export type ShortcutAction = 'quick-ask' | 'capture-screen';
+export type QuickActionCommand = 'ask-ai' | 'capture-screen' | 'toggle-voice' | 'confirm-screen' | 'discard-screen' | 'cancel';
 export type WindowMode = 'compact' | 'expanded';
+
+export interface QuickActionFeedback {
+  kind: 'info' | 'success' | 'error';
+  text: string;
+  at: number;
+}
+
+export interface QuickActionOverlayState {
+  open: boolean;
+  isGenerating: boolean;
+  isCapturingScreen: boolean;
+  voiceStatus: SessionStatus;
+  voiceSource: SourceKind | null;
+  voicePaused: boolean;
+  pendingScreenshot: ScreenshotData | null;
+  hasConfirmedScreenshot: boolean;
+  hasTranscriptContext: boolean;
+  hasGeminiKey: boolean;
+  allowCloudAi: boolean;
+  allowCloudScreenshots: boolean;
+  feedback: QuickActionFeedback | null;
+}
+
+export interface QuickActionUiReport {
+  isGenerating: boolean;
+  isCapturingScreen: boolean;
+  hasTranscriptContext: boolean;
+  feedback?: QuickActionFeedback | null;
+}
 
 export interface SessionSummary {
   id: string;
@@ -333,6 +421,11 @@ export interface TranscriptSegment {
   id: string;
   sessionId: string;
   speaker: SpeakerKind;
+  speakerRole?: SpeakerRole;
+  speakerId?: string;
+  speakerConfidence?: number;
+  sttConfidence?: number;
+  speechFinal?: boolean;
   startMs: number; // offset from session start
   endMs: number | null;
   text: string;
@@ -392,4 +485,9 @@ export type SessionEvent =
   | { type: 'answer-delta'; requestId: string; text: string; question?: string }
   | { type: 'ghost'; status: InvisibilityStatus }
   | { type: 'shortcut'; action: ShortcutAction }
-  | { type: 'window-mode'; mode: WindowMode };
+  | { type: 'quick-action'; command: QuickActionCommand }
+  | { type: 'quick-action-overlay'; state: QuickActionOverlayState }
+  | { type: 'quick-action-opened' }
+  | { type: 'speaker-intelligence'; snapshot: SpeakerIntelligenceSnapshot }
+  | { type: 'window-mode'; mode: WindowMode }
+  | { type: 'typing-mode'; active: boolean };

@@ -2,10 +2,12 @@ import type { AppError, RawSegment } from '@shared/types';
 import type { TranscriptSource } from './transcriptSource';
 import type { SettingsService } from './settingsService';
 import { createDeepgramSocket, type ISocket } from './deepgramSocket';
+import { DEEPGRAM_LISTEN_URL, parseDeepgramMessage } from './deepgramParser';
 
 export interface MicrophoneSourceOptions {
   settingsService: SettingsService;
   clock?: () => number;
+  onUtteranceEnd?: (info: { speaker: 'user'; speakerId: string; lastWordEndMs: number }) => void;
 }
 
 export class MicrophoneTranscriptSource implements TranscriptSource {
@@ -17,6 +19,8 @@ export class MicrophoneTranscriptSource implements TranscriptSource {
   private ws: ISocket | null = null;
   private readonly settingsService: SettingsService;
   private readonly clock: () => number;
+  private readonly onUtteranceEnd: ((info: { speaker: 'user'; speakerId: string; lastWordEndMs: number }) => void) | undefined;
+  private lastSpeakerId = 'mic:default';
 
   private startedAt = 0;
   private currentSegmentId = '';
@@ -42,6 +46,7 @@ export class MicrophoneTranscriptSource implements TranscriptSource {
   constructor(options: MicrophoneSourceOptions) {
     this.settingsService = options.settingsService;
     this.clock = options.clock ?? Date.now;
+    this.onUtteranceEnd = options.onUtteranceEnd;
   }
 
   async start(
@@ -130,8 +135,7 @@ export class MicrophoneTranscriptSource implements TranscriptSource {
 
     try {
       const cleanKey = apiKey.trim();
-      const url =
-        'wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&interim_results=true&smart_format=true&model=nova-2&endpointing=300&utterance_end_ms=1000';
+      const url = DEEPGRAM_LISTEN_URL;
 
       const ws = createDeepgramSocket(url, cleanKey);
       this.ws = ws;
@@ -214,34 +218,36 @@ export class MicrophoneTranscriptSource implements TranscriptSource {
   }
 
   private handleDeepgramMessage(data: Record<string, unknown>): void {
-    if (data.type !== 'Results' || !data.channel) return;
+    const parsed = parseDeepgramMessage(data);
+    if (parsed.type === 'utterance-end') {
+      this.onUtteranceEnd?.({
+        speaker: 'user',
+        speakerId: this.lastSpeakerId,
+        lastWordEndMs: parsed.lastWordEndMs,
+      });
+      return;
+    }
+    if (parsed.type !== 'results') return;
 
-    const channel = data.channel as { alternatives?: Array<{ transcript?: string }> };
-    const alternative = channel.alternatives?.[0];
-    if (!alternative || !alternative.transcript) return;
+    for (const chunk of parsed.chunks) {
+      const speakerId = chunk.diarizedSpeaker !== null ? `mic:${chunk.diarizedSpeaker}` : 'mic:default';
+      this.lastSpeakerId = speakerId;
 
-    const text = alternative.transcript.trim();
-    if (!text) return;
+      this.emitSegment?.({
+        id: this.currentSegmentId,
+        speaker: 'user',
+        speakerId,
+        sttConfidence: chunk.confidence,
+        speechFinal: chunk.speechFinal,
+        text: chunk.text,
+        isFinal: chunk.isFinal,
+        startMs: chunk.startMs,
+        endMs: chunk.endMs,
+      });
 
-    const isFinal = Boolean(data.is_final);
-    const startSec = typeof data.start === 'number' ? data.start : 0;
-    const durationSec = typeof data.duration === 'number' ? data.duration : 0.5;
-
-    const startMs = Math.round(startSec * 1000);
-    const endMs = isFinal ? Math.round((startSec + durationSec) * 1000) : null;
-
-    this.emitSegment?.({
-      id: this.currentSegmentId,
-      speaker: 'user',
-      text,
-      isFinal,
-      startMs,
-      endMs,
-    });
-
-    if (isFinal) {
-      // Advance segment ID for next sentence
-      this.currentSegmentId = `mic_${this.startedAt}_${++this.segmentCount}`;
+      if (chunk.isFinal) {
+        this.currentSegmentId = `mic_${this.startedAt}_${++this.segmentCount}`;
+      }
     }
   }
 

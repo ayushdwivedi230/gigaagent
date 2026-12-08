@@ -32,6 +32,7 @@ interface SettingsDialogProps {
   onBackup: () => void;
   onWipe: () => void;
   onAlwaysOnTop: (value: boolean) => void;
+  onExit?: () => void;
 }
 
 const SECTIONS: Array<{ id: SettingsSection; label: string; icon: IconName }> = [
@@ -209,6 +210,13 @@ export function SettingsDialog(p: SettingsDialogProps) {
           <Row label="Keep compact window on top" hint="The expanded workspace behaves like a normal window.">
             <Toggle checked={prefs.layout.alwaysOnTop} onChange={p.onAlwaysOnTop} label="Keep compact window on top" />
           </Row>
+          <Row label="Start with Windows" hint="Launch GigaAgent when you sign in to Windows (disabled by default; audio capture never starts automatically).">
+            <Toggle
+              checked={Boolean(settings?.startWithWindows)}
+              onChange={(v) => void p.onSave({ startWithWindows: v })}
+              label="Start with Windows"
+            />
+          </Row>
           <Row label="Auto-answer" hint="Draft an answer when a question is heard during a session.">
             <Toggle checked={prefs.ai.autoAnswer} onChange={(v) => p.onPrefs({ ai: { autoAnswer: v } })} label="Auto-answer" />
           </Row>
@@ -226,6 +234,14 @@ export function SettingsDialog(p: SettingsDialogProps) {
               ))}
             </select>
           </Row>
+          {p.onExit && (
+            <Row label="Exit application" hint="Closes GigaAgent completely and stops any active audio session.">
+              <button type="button" className="btn btn--danger btn--sm" onClick={p.onExit}>
+                <Icon name="power" size={13} />
+                Exit GigaAgent
+              </button>
+            </Row>
+          )}
         </>
       );
       break;
@@ -416,9 +432,19 @@ export function SettingsDialog(p: SettingsDialogProps) {
       body = (
         <>
           <h3 className="section-title">Global (work from any app)</h3>
+          <ShortcutField label="Quick Action overlay" hint="Opens the compact keyboard command overlay from any app." value={prefs.shortcuts.quickAction} onChange={(v) => p.onPrefs({ shortcuts: { quickAction: v } })} />
           <ShortcutField label="Show / hide GigaAgent" hint="Click, then press the keys." value={prefs.shortcuts.toggleWindow} onChange={(v) => p.onPrefs({ shortcuts: { toggleWindow: v } })} />
-          <ShortcutField label="Quick ask" hint="Shows the window with the question box focused." value={prefs.shortcuts.quickAsk} onChange={(v) => p.onPrefs({ shortcuts: { quickAsk: v } })} />
+          <ShortcutField label="Quick ask" hint="Enters Typing Mode with the question box focused; Enter/Esc restores prior app focus." value={prefs.shortcuts.quickAsk} onChange={(v) => p.onPrefs({ shortcuts: { quickAsk: v } })} />
+          <ShortcutField label="Focus prompt (Typing Mode)" hint="Temporarily focuses GigaAgent to type, then restores OS focus on Enter/Esc." value={prefs.shortcuts.focusInput} onChange={(v) => p.onPrefs({ shortcuts: { focusInput: v } })} />
           <ShortcutField label="Capture screen context" hint="Takes a screenshot for you to review." value={prefs.shortcuts.captureScreen} onChange={(v) => p.onPrefs({ shortcuts: { captureScreen: v } })} />
+          <h3 className="section-title">Inside Quick Action overlay</h3>
+          <dl className="facts facts--keys">
+            <div><dt>Ask AI using latest context</dt><dd><kbd>P</kbd></dd></div>
+            <div><dt>Capture screen &amp; preview</dt><dd><kbd>C</kbd></dd></div>
+            <div><dt>Start / stop voice capture</dt><dd><kbd>V</kbd></dd></div>
+            <div><dt>Hide Quick Action overlay</dt><dd><kbd>H</kbd></dd></div>
+            <div><dt>Cancel action &amp; close overlay</dt><dd><kbd>Esc</kbd></dd></div>
+          </dl>
           <h3 className="section-title">In the window</h3>
           <dl className="facts facts--keys">
             <div><dt>Focus the question box</dt><dd><kbd>Ctrl</kbd> <kbd>K</kbd></dd></div>
@@ -441,6 +467,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
             <div><dt>AI provider</dt><dd>{diag.aiProviderStatus.replace('_', ' ')}</dd></div>
             <div><dt>Database</dt><dd>{diag.databaseHealth.replace('_', ' ')}</dd></div>
             <div><dt>Ghost Mode</dt><dd>{diag.ghost?.state ?? '—'}</dd></div>
+            <div><dt>Focus protection</dt><dd>{diag.focusProtection ? `${diag.focusProtection.active ? 'Passive (0 focus theft)' : 'Typing mode'} · ${diag.focusProtection.backend}${diag.focusProtection.nativeHooked ? ' (native)' : ''}` : '—'}</dd></div>
             <div><dt>Microphone permission</dt><dd>{diag.microphonePermission ?? '—'}</dd></div>
             <div><dt>Main process memory</dt><dd>{diag.memory ? `${diag.memory.rssMb} MB (heap ${diag.memory.heapUsedMb} MB)` : '—'}</dd></div>
             {diag.processes?.map((proc, i) => (
@@ -449,6 +476,9 @@ export function SettingsDialog(p: SettingsDialogProps) {
             <div><dt>AI requests this run</dt><dd>{diag.ai ? `${diag.ai.requests} sent · ${diag.ai.failures} failed · ${diag.ai.cancelled} cancelled` : 'None yet'}</dd></div>
             <div><dt>Last response</dt><dd>{diag.ai?.lastLatencyMs != null ? `${diag.ai.lastLatencyMs} ms · ${diag.ai.lastModel ?? ''}` : '—'}</dd></div>
             <div><dt>Tokens this run</dt><dd>{diag.ai ? `${diag.ai.promptTokens} in · ${diag.ai.outputTokens} out` : '—'}</dd></div>
+            <div><dt>Turn state</dt><dd>{diag.speakerIntelligence ? `${diag.speakerIntelligence.state} · ${diag.speakerIntelligence.activeSpeakerRole}` : '—'}</dd></div>
+            <div><dt>Interviewer speaker</dt><dd>{diag.speakerIntelligence?.interviewerSpeakerId ?? 'Not locked'}</dd></div>
+            <div><dt>Detected speakers</dt><dd>{diag.speakerIntelligence?.speakers.map((s) => `${s.speakerId}:${s.role}(${Math.round(s.confidence * 100)}%)`).join(', ') || 'None'}</dd></div>
             <div><dt>Uptime</dt><dd>{Math.floor(diag.uptimeSeconds / 60)} min</dd></div>
           </dl>
           <h3 className="section-title">Recent errors</h3>
@@ -475,6 +505,9 @@ export function SettingsDialog(p: SettingsDialogProps) {
           </div>
           {test.state === 'ok' && test.text.startsWith('Diagnostics') && <p className="callout callout--ok" role="status">{test.text}</p>}
           <p className="muted">The report contains versions, statuses and error summaries. It never includes API keys, transcripts or screenshots, and is only saved locally.</p>
+          <h3 className="section-title">Focus undetection DevTools check</h3>
+          <p className="muted">Run in a background browser tab&apos;s DevTools Console while clicking, dragging, or toggling GigaAgent:</p>
+          <pre className="code">{`window.addEventListener('blur', () => console.error('FOCUS LOST'));\nsetInterval(() => console.log('hasFocus:', document.hasFocus(), 'visibility:', document.visibilityState), 1000);`}</pre>
         </>
       ) : (
         <p className="muted">Diagnostics are available in the desktop app.</p>

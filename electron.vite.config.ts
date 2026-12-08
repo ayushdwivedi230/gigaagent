@@ -16,7 +16,8 @@ const alias = {
 // Dev mode is left without a meta CSP because Vite's HMR injects inline scripts.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' blob:",
+  "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "connect-src 'self'",

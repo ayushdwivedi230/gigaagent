@@ -6,12 +6,16 @@ import type {
   ScreenAnalysisRequest,
   ScreenshotData,
   SessionMode,
+  SpeakerIntelligenceSnapshot,
+  SpeakerRole,
   SuggestionItem,
   TranscriptSegment,
 } from '@shared/types';
 import type { SettingsService } from './settingsService';
 import type { ScreenContextManager } from './screenContextManager';
 import { ResponseOrchestrator } from './intelligence/responseOrchestrator';
+import { InterviewTurnManager } from './intelligence/interviewTurnManager';
+import type { TriggeredInterviewQuestion } from './intelligence/interviewTurnManager';
 import { parseAnswer, streamingBody } from './intelligence/answerParser';
 import { describeGeminiError, GeminiClient, GeminiError } from './geminiClient';
 import type { GeminiClientOptions } from './geminiClient';
@@ -43,6 +47,7 @@ export interface SuggestionServiceOptions {
   /** Test seam / future provider switch. */
   gemini?: Partial<GeminiClientOptions>;
   onUsage?: (usage: AiUsageSnapshot) => void;
+  onSpeakerStateChange?: (snapshot: SpeakerIntelligenceSnapshot) => void;
 }
 
 export interface DetectedIntent {
@@ -68,7 +73,9 @@ export class SuggestionService {
   private readonly getProfileText: ((id: string) => string | undefined) | undefined;
   private readonly getTranscriptText: ((sessionId?: string) => string) | undefined;
   private readonly onUsage: ((usage: AiUsageSnapshot) => void) | undefined;
+  readonly turnManager: InterviewTurnManager;
   private readonly toolControllers = new Map<string, AbortController>();
+  private activeAutoRequestId: string | null = null;
   private readonly usage: AiUsageSnapshot = {
     requests: 0,
     failures: 0,
@@ -125,6 +132,70 @@ export class SuggestionService {
           }),
         ),
     });
+
+    this.turnManager = new InterviewTurnManager({
+      onStateChange: (snapshot) => options.onSpeakerStateChange?.(snapshot),
+      onTriggerQuestion: (decision) => {
+        void this.generateInterviewSuggestion(decision);
+      },
+      onCancelPendingAuto: () => {
+        if (this.activeAutoRequestId) {
+          this.orchestrator.cancel(this.activeAutoRequestId);
+          this.activeAutoRequestId = null;
+        }
+      },
+    });
+  }
+
+  getSpeakerState(): SpeakerIntelligenceSnapshot {
+    return this.turnManager.getSnapshot();
+  }
+
+  setSpeakerRole(speakerId: string, role: SpeakerRole): SpeakerIntelligenceSnapshot {
+    return this.turnManager.setSpeakerRole(speakerId, role);
+  }
+
+  startSpeakerCalibration(options?: { inPersonMode?: boolean }): SpeakerIntelligenceSnapshot {
+    return this.turnManager.startCalibration(options);
+  }
+
+  finishSpeakerCalibration(interviewerSpeakerId?: string): SpeakerIntelligenceSnapshot {
+    return this.turnManager.finishCalibration(interviewerSpeakerId);
+  }
+
+  setInPersonMode(enabled: boolean): SpeakerIntelligenceSnapshot {
+    return this.turnManager.setInPersonMode(enabled);
+  }
+
+  attributeSegment(segment: TranscriptSegment): TranscriptSegment {
+    if (this.currentMode !== 'mock-interview') {
+      return {
+        ...segment,
+        speakerRole: segment.speakerRole ?? (segment.speaker === 'system' ? 'OTHER' : 'SELF'),
+        speakerId: segment.speakerId ?? (segment.speaker === 'system' ? 'sys:0' : 'mic:self'),
+      };
+    }
+    const attributed = this.turnManager.attribution.resolve({
+      speaker: segment.speaker,
+      speakerId: segment.speakerId,
+      speakerRole: segment.speakerRole,
+      speakerConfidence: segment.speakerConfidence,
+      sttConfidence: segment.sttConfidence,
+      text: segment.text,
+      isFinal: segment.isFinal,
+    });
+    return {
+      ...segment,
+      speakerRole: attributed.role,
+      speakerId: attributed.speakerId,
+      speakerConfidence: attributed.confidence,
+    };
+  }
+
+  handleUtteranceEnd(speakerId: string): void {
+    if (this.currentMode === 'mock-interview') {
+      this.turnManager.handleUtteranceEnd(speakerId);
+    }
   }
 
   getOrchestrator(): ResponseOrchestrator {
@@ -138,6 +209,7 @@ export class SuggestionService {
   /** While paused, transcript segments are ignored and no automatic answers are generated. */
   setPaused(paused: boolean): void {
     this.paused = paused;
+    this.turnManager.setPaused(paused);
     if (paused && this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -153,7 +225,10 @@ export class SuggestionService {
       this.toolControllers.delete(id);
       count++;
     }
-    if (!requestId) count = Math.max(count, this.client.abortAll());
+    if (!requestId) {
+      this.activeAutoRequestId = null;
+      count = Math.max(count, this.client.abortAll());
+    }
     return count;
   }
 
@@ -166,7 +241,9 @@ export class SuggestionService {
       this.lastQueryTimestamp = 0;
       this.lastQueriedText = '';
       this.paused = false;
+      this.activeAutoRequestId = null;
       this.orchestrator.setSession(sessionId, mode);
+      this.turnManager.reset(Boolean(sessionId), mode, { inPersonMode: this.turnManager.attribution.isInPersonMode() });
       if (this.debounceTimer) {
         clearTimeout(this.debounceTimer);
         this.debounceTimer = null;
@@ -177,12 +254,26 @@ export class SuggestionService {
 
   handleSegment(segment: TranscriptSegment): void {
     if (!this.activeSessionId || segment.sessionId !== this.activeSessionId) return;
-    if (!segment.isFinal || this.paused) return;
+    if (this.paused) return;
 
-    this.accumulatedSegments.push(segment);
-    // Bounded memory: only the recent window is ever used for prompts.
-    if (this.accumulatedSegments.length > 200) this.accumulatedSegments = this.accumulatedSegments.slice(-100);
+    if (segment.isFinal) {
+      this.accumulatedSegments.push(segment);
+      // Bounded memory: only the recent window is ever used for prompts.
+      if (this.accumulatedSegments.length > 200) this.accumulatedSegments = this.accumulatedSegments.slice(-100);
+    }
 
+    if (this.currentMode === 'mock-interview') {
+      // Interview mode uses full speaker attribution, utterance buffering, and turn-taking gate
+      // across both interim and final segments so incomplete questions or SELF speech never trigger.
+      this.turnManager.setTopicContext(
+        this.orchestrator.contextManager.getActiveTopic(),
+        this.orchestrator.contextManager.getPrimaryLanguage(),
+      );
+      this.turnManager.handleSegment(segment);
+      return;
+    }
+
+    if (!segment.isFinal) return;
     if (!this.prefs().ai.autoAnswer) return;
 
     const intent = this.detectQuestionAndIntent([segment]);
@@ -344,6 +435,76 @@ export class SuggestionService {
       this.generateHeuristicSuggestion(recentText, intent, errMsg);
     } finally {
       this.isProcessing = false;
+    }
+  }
+
+  private async generateInterviewSuggestion(decision: TriggeredInterviewQuestion): Promise<void> {
+    const prefs = this.prefs();
+    if (!prefs.ai.autoAnswer || this.paused || !this.activeSessionId) {
+      this.turnManager.markAnswerCompleted();
+      return;
+    }
+
+    const questionText = decision.utterance.text.trim();
+    if (!questionText) {
+      this.turnManager.markAnswerCompleted();
+      return;
+    }
+
+    // Cancel any older automatic answer still in flight before answering the new complete question.
+    if (this.activeAutoRequestId) {
+      this.orchestrator.cancel(this.activeAutoRequestId);
+      this.activeAutoRequestId = null;
+    }
+
+    const autoReqId = `auto_int_${Date.now()}_${++this.suggestionCounter}`;
+    this.activeAutoRequestId = autoReqId;
+    this.isProcessing = true;
+
+    const recentContext = this.accumulatedSegments
+      .slice(-8)
+      .map((s) => `${s.speakerRole === 'SELF' || s.speaker === 'user' ? '[You]' : '[Interviewer]'}: ${s.text}`)
+      .join('\n')
+      .trim();
+
+    const hasKey = Boolean(this.settingsService.getEffectiveGeminiKey());
+    try {
+      if (hasKey && prefs.privacy.allowCloudAi) {
+        const activeScreen =
+          prefs.ai.attachScreenToAuto && prefs.privacy.allowCloudScreenshots ? this.screenContextManager?.getConfirmed() : null;
+        const res = await this.orchestrator.processUtterance({
+          text: questionText,
+          speaker: 'system',
+          speakerRole: 'INTERVIEWER',
+          mode: 'mock-interview',
+          context: recentContext || undefined,
+          sessionId: this.activeSessionId,
+          screenshotBase64: activeScreen?.base64,
+          answerFormat: prefs.ai.answerFormat,
+          speakingTargetSec: prefs.ai.speakingTargetSec || undefined,
+          customInstructions: prefs.ai.customInstructions || undefined,
+          preparationProfile: this.profileText(),
+          requestId: autoReqId,
+        });
+        if (!res.ok && res.error.code !== 'CANCELLED') {
+          this.generateHeuristicSuggestion(questionText, { isQuestion: true, questionText, speaker: 'system', topic: 'mock-interview' }, res.error.message);
+        }
+      } else {
+        logDiag('AIDiag:Fallback', 'Cloud AI unavailable (no key or disabled), generating local heuristic tip');
+        this.generateHeuristicSuggestion(questionText, { isQuestion: true, questionText, speaker: 'system', topic: 'mock-interview' });
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logDiag('AIDiag:Fallback', 'Interview Gemini query failed, falling back to heuristic', { error: errMsg });
+      this.generateHeuristicSuggestion(questionText, { isQuestion: true, questionText, speaker: 'system', topic: 'mock-interview' }, errMsg);
+    } finally {
+      if (this.activeAutoRequestId === autoReqId) this.activeAutoRequestId = null;
+      this.isProcessing = false;
+      this.turnManager.setTopicContext(
+        this.orchestrator.contextManager.getActiveTopic(),
+        this.orchestrator.contextManager.getPrimaryLanguage(),
+      );
+      this.turnManager.markAnswerCompleted();
     }
   }
 
@@ -679,6 +840,7 @@ export class SuggestionService {
   destroy(): void {
     this.cancel();
     this.client.abortAll();
+    this.turnManager.destroy();
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;

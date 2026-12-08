@@ -8,6 +8,7 @@ export const APP_ID = 'com.gigaagent.desktop';
 
 export const COMPACT_SIZE = { width: 400, height: 660, minWidth: 340, minHeight: 480 } as const;
 export const EXPANDED_SIZE = { width: 1240, height: 780, minWidth: 940, minHeight: 560 } as const;
+export const QUICK_ACTION_SIZE = { width: 376, height: 332 } as const;
 
 const devUrl = (): string | undefined =>
   app?.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'] || 'http://localhost:5173';
@@ -115,11 +116,7 @@ export function applyWindowMode(win: BrowserWindow, mode: WindowMode, layout: La
 
 export function setAlwaysOnTop(win: BrowserWindow, value: boolean): void {
   if (win.isDestroyed()) return;
-  if (process.platform === 'darwin') {
-    win.setAlwaysOnTop(value, value ? 'floating' : 'normal');
-  } else {
-    win.setAlwaysOnTop(value);
-  }
+  win.setAlwaysOnTop(value, value ? 'screen-saver' : 'normal');
 }
 
 export interface CreateWindowOptions {
@@ -140,6 +137,8 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     show: false,
     frame: false,
     transparent: true,
+    focusable: false,
+    skipTaskbar: true,
     alwaysOnTop: mode === 'compact' && options.layout.alwaysOnTop,
     title: APP_NAME,
     hasShadow: true,
@@ -154,13 +153,21 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
       allowRunningInsecureContent: false,
       webviewTag: false,
       spellcheck: false,
+      backgroundThrottling: false,
       devTools: !app?.isPackaged,
     },
   });
 
-  // Ghost Mode follows the user's saved choice from the very first frame.
+  // Ghost Mode & taskbar exclusion apply from the very first frame and stay enforced on show/restore.
+  win.setSkipTaskbar(true);
   win.setContentProtection(options.contentProtection);
   setAlwaysOnTop(win, mode === 'compact' && options.layout.alwaysOnTop);
+  win.on('show', () => {
+    if (!win.isDestroyed()) win.setSkipTaskbar(true);
+  });
+  win.on('restore', () => {
+    if (!win.isDestroyed()) win.setSkipTaskbar(true);
+  });
   try {
     if (mode === 'compact' && options.layout.clickThrough === true) {
       win.setIgnoreMouseEvents(true, { forward: true });
@@ -169,17 +176,20 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     }
   } catch {}
 
+  let shownOnce = false;
   win.once('ready-to-show', () => {
-    win.show();
-    win.focus();
+    shownOnce = true;
+    win.setSkipTaskbar(true);
+    win.showInactive();
     if (!app?.isPackaged && process.env['GIGAAGENT_DEVTOOLS'] === '1') win.webContents.openDevTools({ mode: 'detach' });
   });
 
-  // Fallback: If ready-to-show hasn't fired after 1.5s, force show and focus
+  // Fallback: If ready-to-show hasn't fired after 1.5s, force show without stealing focus (never override user hide)
   setTimeout(() => {
-    if (!win.isDestroyed() && !win.isVisible()) {
-      win.show();
-      win.focus();
+    if (!shownOnce && !win.isDestroyed() && !win.isVisible()) {
+      shownOnce = true;
+      win.setSkipTaskbar(true);
+      win.showInactive();
     }
   }, 1500);
 
@@ -203,6 +213,93 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     });
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'));
+  }
+
+  return win;
+}
+
+/** Computes a top-center floating position on the active display so the overlay never covers the user's main workspace. */
+export function quickActionBounds(workArea: DisplayLike['workArea'], height: number = QUICK_ACTION_SIZE.height): WindowBounds {
+  const width = Math.min(QUICK_ACTION_SIZE.width, Math.max(300, workArea.width - 32));
+  const clampedH = Math.min(height, Math.max(180, workArea.height - 48));
+  return {
+    x: Math.round(workArea.x + (workArea.width - width) / 2),
+    y: Math.round(workArea.y + 44),
+    width,
+    height: clampedH,
+  };
+}
+
+export function positionQuickActionWindow(win: BrowserWindow, height?: number): void {
+  if (win.isDestroyed()) return;
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const current = win.getBounds();
+  const target = quickActionBounds(display.workArea, height ?? current.height ?? QUICK_ACTION_SIZE.height);
+  win.setBounds(target, false);
+}
+
+/**
+ * Creates the compact, floating Quick Action overlay window.
+ * Starts hidden and stays above active applications when summoned via Ctrl+Space.
+ */
+export function createQuickActionWindow(options: { contentProtection: boolean }): BrowserWindow {
+  const display = screen.getPrimaryDisplay();
+  const bounds = quickActionBounds(display.workArea);
+
+  const win = new BrowserWindow({
+    ...bounds,
+    show: false,
+    frame: false,
+    transparent: true,
+    focusable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    hasShadow: true,
+    title: `${APP_NAME} Quick Action`,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+      devTools: !app?.isPackaged,
+    },
+  });
+
+  win.setContentProtection(options.contentProtection);
+  setAlwaysOnTop(win, true);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) event.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+
+  const dev = devUrl();
+  if (dev) {
+    const url = new URL(dev);
+    url.searchParams.set('view', 'quick-action');
+    win.loadURL(url.toString()).catch((err) => {
+      console.warn('[quick-action-window] Initial loadURL failed, retrying in 1s...', err);
+      setTimeout(() => {
+        if (!win.isDestroyed()) void win.loadURL(url.toString());
+      }, 1000);
+    });
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'), { query: { view: 'quick-action' } });
   }
 
   return win;

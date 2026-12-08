@@ -1,11 +1,11 @@
-import type { SessionMode } from '@shared/types';
+import type { SessionMode, SpeakerRole } from '@shared/types';
 import type { IntentMetadata } from './types';
 
 export interface ModeProfile {
   mode: SessionMode;
   roleDescription: string;
   defaultFormat: string;
-  shouldAutoAnswerSpeech: (intentMeta: IntentMetadata, speaker: 'user' | 'system') => boolean;
+  shouldAutoAnswerSpeech: (intentMeta: IntentMetadata, speaker: 'user' | 'system', speakerRole?: SpeakerRole) => boolean;
   systemDirective: string;
 }
 
@@ -17,8 +17,13 @@ export class ModeConfigurationService {
           mode: 'mock-interview',
           roleDescription: 'Elite Technical & Behavioral Interview Copilot',
           defaultFormat: 'interview_spoken',
-          shouldAutoAnswerSpeech: (meta, speaker) => {
-            // In interview, respond to all questions from interviewer (system) or candidate (user)
+          shouldAutoAnswerSpeech: (meta, speaker, speakerRole) => {
+            // Never auto-answer SELF, OTHER, or UNKNOWN speech in interview mode.
+            if (speakerRole) {
+              if (speakerRole !== 'INTERVIEWER') return false;
+            } else if (speaker === 'user') {
+              return false;
+            }
             if (!meta.needsAnswer) return false;
             return true;
           },

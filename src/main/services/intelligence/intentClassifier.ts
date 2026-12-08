@@ -160,7 +160,7 @@ export class IntentClassifier {
 
     // 9. Project Explanation
     if (
-      /\b(tell me about your project|walk me through your project|describe a project|architecture of your project)\b/i.test(
+      /\b(tell me about your\s+(?:\w+\s+){0,3}project|walk me through your\s+(?:\w+\s+){0,3}project|describe a\s+(?:\w+\s+){0,2}project|architecture of your project)\b/i.test(
         lower,
       )
     ) {
@@ -279,12 +279,13 @@ export class IntentClassifier {
       };
     }
 
-    // 16. Technical Concept / Explanation
+    // 16. Technical Concept / Explanation (only when framed as a question or instruction, never passive statements)
     if (
-      /\b(polymorphism|inheritance|encapsulation|abstraction|overriding|overloading|raft consensus|acid properties|sharding|indexing|event loop|microservices|rest api|graphql|docker|kubernetes|ci\/cd)\b/i.test(
+      detection.isQuestionOrInstruction &&
+      (/\b(polymorphism|inheritance|encapsulation|abstraction|overriding|overloading|raft consensus|acid properties|sharding|indexing|event loop|microservices|rest api|graphql|docker|kubernetes|ci\/cd|spring boot|java|sql|react)\b/i.test(
         lower,
       ) ||
-      (/\bexplain\b/i.test(lower) && /\b(how|what|concept|mechanism)\b/i.test(lower))
+        /\bexplain\b/i.test(lower))
     ) {
       return {
         intent: 'TECHNICAL_CONCEPT',
@@ -293,7 +294,8 @@ export class IntentClassifier {
         relevantEntities: entities,
         expectedResponseFormat: 'technical',
         needsAnswer: true,
-        requiresPreviousContext: false,
+        requiresPreviousContext: detection.isFollowUp,
+        isFollowUp: detection.isFollowUp,
         programmingLanguage: detectedLanguage,
       };
     }
@@ -376,8 +378,8 @@ export class IntentClassifier {
     const patterns = [
       /\b(polymorphism|inheritance|encapsulation|abstraction|overriding|overloading)\b/gi,
       /\b(binary search|two sum|second-largest|quicksort|mergesort)\b/gi,
-      /\b(sql|nosql|postgresql|mongodb|redis|kafka|docker|kubernetes|aws)\b/gi,
-      /\b(star format|interview|resume|salary|deadline|deployment)\b/gi,
+      /\b(sql|nosql|postgresql|mongodb|redis|kafka|docker|kubernetes|aws|rest api|graphql|microservices|spring boot|react)\b/gi,
+      /\b(star format|interview|resume|salary|deadline|deployment|authentication)\b/gi,
     ];
 
     for (const pattern of patterns) {

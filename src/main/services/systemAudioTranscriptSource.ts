@@ -2,11 +2,13 @@ import type { AppError, RawSegment } from '@shared/types';
 import type { TranscriptSource } from './transcriptSource';
 import type { SettingsService } from './settingsService';
 import { createDeepgramSocket, type ISocket } from './deepgramSocket';
+import { DEEPGRAM_LISTEN_URL, parseDeepgramMessage } from './deepgramParser';
 import { logDiag } from './diagnosticsLogger';
 
 export interface SystemAudioSourceOptions {
   settingsService: SettingsService;
   clock?: () => number;
+  onUtteranceEnd?: (info: { speaker: 'system'; speakerId: string; lastWordEndMs: number }) => void;
 }
 
 export class SystemAudioTranscriptSource implements TranscriptSource {
@@ -18,6 +20,8 @@ export class SystemAudioTranscriptSource implements TranscriptSource {
   private ws: ISocket | null = null;
   private readonly settingsService: SettingsService;
   private readonly clock: () => number;
+  private readonly onUtteranceEnd: ((info: { speaker: 'system'; speakerId: string; lastWordEndMs: number }) => void) | undefined;
+  private lastSpeakerId = 'sys:unknown';
 
   private startedAt = 0;
   private currentSegmentId = '';
@@ -43,6 +47,7 @@ export class SystemAudioTranscriptSource implements TranscriptSource {
   constructor(options: SystemAudioSourceOptions) {
     this.settingsService = options.settingsService;
     this.clock = options.clock ?? Date.now;
+    this.onUtteranceEnd = options.onUtteranceEnd;
   }
 
   private chunkCount = 0;
@@ -144,8 +149,7 @@ export class SystemAudioTranscriptSource implements TranscriptSource {
 
     try {
       const cleanKey = apiKey.trim();
-      const url =
-        'wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&interim_results=true&smart_format=true&model=nova-2&endpointing=300&utterance_end_ms=1000';
+      const url = DEEPGRAM_LISTEN_URL;
 
       const ws = createDeepgramSocket(url, cleanKey);
       this.ws = ws;
@@ -235,47 +239,46 @@ export class SystemAudioTranscriptSource implements TranscriptSource {
     }
   }
 
-  private handleDeepgramResponse(data: {
-    channel?: {
-      alternatives?: Array<{
-        transcript?: string;
-        confidence?: number;
-      }>;
-    };
-    is_final?: boolean;
-    speech_final?: boolean;
-    start?: number;
-    duration?: number;
-  }): void {
-    const alternative = data.channel?.alternatives?.[0];
-    const text = alternative?.transcript?.trim();
-    if (!text) return;
+  private handleDeepgramResponse(data: Record<string, unknown>): void {
+    const parsed = parseDeepgramMessage(data);
+    if (parsed.type === 'utterance-end') {
+      this.onUtteranceEnd?.({
+        speaker: 'system',
+        speakerId: this.lastSpeakerId,
+        lastWordEndMs: parsed.lastWordEndMs,
+      });
+      return;
+    }
+    if (parsed.type !== 'results') return;
 
-    const isFinal = Boolean(data.is_final || data.speech_final);
-    const startSec = typeof data.start === 'number' ? data.start : 0;
-    const durationSec = typeof data.duration === 'number' ? data.duration : 0.5;
+    for (const chunk of parsed.chunks) {
+      const speakerId = chunk.diarizedSpeaker !== null ? `sys:${chunk.diarizedSpeaker}` : 'sys:unknown';
+      this.lastSpeakerId = speakerId;
 
-    const startMs = Math.round(startSec * 1000);
-    const endMs = isFinal ? Math.round((startSec + durationSec) * 1000) : null;
+      logDiag('SysAudioDiag:12-DeepgramSTT', 'System transcript segment produced', {
+        segmentId: this.currentSegmentId,
+        speaker: 'system',
+        speakerId,
+        isFinal: chunk.isFinal,
+        speechFinal: chunk.speechFinal,
+        textPreview: chunk.text.length > 50 ? `${chunk.text.slice(0, 50)}…` : chunk.text,
+      });
 
-    logDiag('SysAudioDiag:12-DeepgramSTT', 'System transcript segment produced', {
-      segmentId: this.currentSegmentId,
-      speaker: 'system',
-      isFinal,
-      textPreview: text.length > 50 ? `${text.slice(0, 50)}…` : text,
-    });
+      this.emitSegment?.({
+        id: this.currentSegmentId,
+        speaker: 'system',
+        speakerId,
+        sttConfidence: chunk.confidence,
+        speechFinal: chunk.speechFinal,
+        text: chunk.text,
+        isFinal: chunk.isFinal,
+        startMs: chunk.startMs,
+        endMs: chunk.endMs,
+      });
 
-    this.emitSegment?.({
-      id: this.currentSegmentId,
-      speaker: 'system',
-      text,
-      isFinal,
-      startMs,
-      endMs,
-    });
-
-    if (isFinal) {
-      this.currentSegmentId = `sys_${this.startedAt}_${++this.segmentCount}`;
+      if (chunk.isFinal) {
+        this.currentSegmentId = `sys_${this.startedAt}_${++this.segmentCount}`;
+      }
     }
   }
 

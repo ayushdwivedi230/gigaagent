@@ -71,17 +71,39 @@ const api: MeetingAssistantApi = {
   },
   window: {
     minimize: () => { void ipcRenderer.invoke(IPC.windowMinimize); },
+    hide: () => { void ipcRenderer.invoke(IPC.windowHide); },
     close: () => { void ipcRenderer.invoke(IPC.windowClose); },
+    exit: () => { void ipcRenderer.invoke(IPC.windowExit); },
     setMode: (mode) => ipcRenderer.invoke(IPC.windowSetMode, mode),
     setAlwaysOnTop: (value) => ipcRenderer.invoke(IPC.windowSetAlwaysOnTop, value),
     setIgnoreMouseEvents: (ignore, options) =>
       ipcRenderer.invoke(IPC.windowSetIgnoreMouseEvents, { ignore, forward: options?.forward ?? true }),
+    enterTypingMode: () => ipcRenderer.invoke(IPC.windowEnterTyping),
+    exitTypingMode: () => ipcRenderer.invoke(IPC.windowExitTyping),
+    getFocusProtectionStatus: () => ipcRenderer.invoke(IPC.focusProtectionStatus),
     showDecoyCursor: (point) => ipcRenderer.invoke(IPC.decoyCursorShow, point),
     hideDecoyCursor: () => ipcRenderer.invoke(IPC.decoyCursorHide),
   },
   invisibility: {
     getStatus: () => ipcRenderer.invoke(IPC.invisibilityGet),
     setEnabled: (enabled) => ipcRenderer.invoke(IPC.invisibilitySet, enabled),
+  },
+  quickAction: {
+    trigger: (command) => ipcRenderer.invoke(IPC.quickActionTrigger, command),
+    hide: () => ipcRenderer.invoke(IPC.quickActionHide),
+    showMainWindow: () => ipcRenderer.invoke(IPC.quickActionShowMain),
+    getState: () => ipcRenderer.invoke(IPC.quickActionGetState),
+    reportState: (report) => {
+      ipcRenderer.send(IPC.quickActionReportState, report);
+    },
+    setHeight: (height) => ipcRenderer.invoke(IPC.quickActionSetHeight, height),
+  },
+  speaker: {
+    getState: () => ipcRenderer.invoke(IPC.speakerGetState),
+    setRole: (speakerId, role) => ipcRenderer.invoke(IPC.speakerSetRole, { speakerId, role }),
+    startCalibration: (options) => ipcRenderer.invoke(IPC.speakerStartCalibration, options),
+    finishCalibration: (interviewerSpeakerId) => ipcRenderer.invoke(IPC.speakerFinishCalibration, interviewerSpeakerId),
+    setInPersonMode: (enabled) => ipcRenderer.invoke(IPC.speakerSetInPersonMode, enabled),
   },
   onEvent: (listener) => {
     const handler = (_event: IpcRendererEvent, payload: SessionEvent): void => listener(payload);

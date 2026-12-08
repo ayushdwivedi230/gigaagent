@@ -14,8 +14,11 @@ import {
   parseRunTool,
   parseSearchQuery,
   parseSessionId,
+  parseSetSpeakerRole,
+  parseSpeakerId,
   parseStartRequest,
 } from '@shared/validation';
+import { parseQuickActionCommand, parseQuickActionHeight, parseQuickActionUiReport } from '@shared/quickAction';
 import { err, ok, SESSION_MODES } from '@shared/types';
 import type { InvisibilityStatus, Result, ScreenAnalysisRequest, SessionEvent, UpdateSettingsRequest, WindowMode } from '@shared/types';
 import type { SessionService } from './services/sessionService';
@@ -28,6 +31,10 @@ import type { DiagnosticsService } from './services/diagnosticsService';
 import type { WindowInvisibilityService } from './services/windowInvisibilityService';
 import type { DecoyCursorService } from './services/decoyCursorService';
 import type { LibraryStore } from './services/sessionRepository';
+import type { QuickActionController } from './services/quickActionController';
+import type { StartupService } from './services/startupService';
+import type { FocusProtectionService } from './services/focusProtectionService';
+import type { WindowLifecycleController } from './services/windowLifecycle';
 import { logDiag } from './services/diagnosticsLogger';
 
 /** Optional collaborators introduced in 3.0. Passed as one object so the positional signature stays stable. */
@@ -40,6 +47,11 @@ export interface IpcExtras {
   setWindowMode?: (mode: WindowMode) => void;
   setAlwaysOnTop?: (value: boolean) => void;
   decoyCursorService?: DecoyCursorService;
+  quickActionWindow?: BrowserWindow | null;
+  quickAction?: QuickActionController;
+  startupService?: StartupService;
+  focusProtection?: FocusProtectionService;
+  windowLifecycle?: WindowLifecycleController;
   /** Injected for tests. */
   dialogs?: Pick<typeof dialog, 'showSaveDialog'>;
 }
@@ -63,8 +75,19 @@ export function registerIpc(
   windowInvisibilityService?: WindowInvisibilityService,
   extras: IpcExtras = {},
 ): () => void {
-  const trusted = (event: IpcMainInvokeEvent | IpcMainEvent): boolean =>
-    !win.isDestroyed() && event.sender === win.webContents && (event.senderFrame === undefined || event.senderFrame === win.webContents.mainFrame);
+  const isFromWindow = (w: BrowserWindow | null | undefined): boolean =>
+    Boolean(w && !w.isDestroyed() && eventMatchesWindow(w));
+  let activeEvent: IpcMainInvokeEvent | IpcMainEvent | null = null;
+  const eventMatchesWindow = (w: BrowserWindow): boolean =>
+    Boolean(activeEvent && activeEvent.sender === w.webContents && (activeEvent.senderFrame === undefined || activeEvent.senderFrame === w.webContents.mainFrame));
+  const trusted = (event: IpcMainInvokeEvent | IpcMainEvent): boolean => {
+    activeEvent = event;
+    try {
+      return isFromWindow(win) || isFromWindow(extras.quickActionWindow);
+    } finally {
+      activeEvent = null;
+    }
+  };
 
   const handle = <T>(channel: string, fn: (arg: unknown) => Promise<Result<T>> | Result<T>): void => {
     ipcMain.handle(channel, async (event, arg: unknown): Promise<Result<T>> => {
@@ -124,6 +147,12 @@ export function registerIpc(
     }
     const updates = raw as UpdateSettingsRequest;
     const before = settingsService.getPreferences();
+    if (typeof updates.startWithWindows === 'boolean' && extras.startupService) {
+      const startupRes = extras.startupService.setEnabled(updates.startWithWindows);
+      if (!startupRes.ok && startupRes.error) {
+        diagnosticsService?.recordError('LIFECYCLE', startupRes.error);
+      }
+    }
     const saved = settingsService.saveSettings(updates);
     if (typeof updates.screenShareInvisibility === 'boolean' && windowInvisibilityService) {
       windowInvisibilityService.setEnabled(updates.screenShareInvisibility);
@@ -207,22 +236,28 @@ export function registerIpc(
     if (!screenCaptureService) return err('INTERNAL', 'Screen capture service is unavailable.');
     const res = await screenCaptureService.capture(sourceId);
     if (res.ok && screenContextManager) screenContextManager.setPending(res.value);
+    extras.quickAction?.broadcastState();
     return res;
   });
 
   handle(IPC.screenConfirm, (raw) => {
     const screenshotId = typeof raw === 'string' ? raw.trim().slice(0, 100) : '';
     if (!screenshotId) return err('INVALID_REQUEST', 'Invalid screenshot ID.');
-    return ok({ confirmed: screenContextManager?.confirm(screenshotId) ?? false });
+    const confirmed = screenContextManager?.confirm(screenshotId) ?? false;
+    extras.quickAction?.broadcastState();
+    return ok({ confirmed });
   });
 
   handle(IPC.screenDiscard, (raw) => {
     const screenshotId = typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 100) : undefined;
-    return ok({ discarded: screenContextManager?.discard(screenshotId) ?? false });
+    const discarded = screenContextManager?.discard(screenshotId) ?? false;
+    extras.quickAction?.broadcastState();
+    return ok({ discarded });
   });
 
   handle(IPC.screenClearContext, () => {
     screenContextManager?.clear();
+    extras.quickAction?.broadcastState();
     return ok({ cleared: true });
   });
 
@@ -358,17 +393,114 @@ export function registerIpc(
   };
   ipcMain.on(IPC.audioChunk, onAudioChunk);
 
+  const sendToWindow = (w: BrowserWindow | null | undefined, event: SessionEvent): void => {
+    if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send(IPC.event, event);
+  };
   const send = (event: SessionEvent): void => {
-    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(IPC.event, event);
+    if (event.type === 'quick-action-overlay' || event.type === 'quick-action-opened') {
+      sendToWindow(extras.quickActionWindow, event);
+      return;
+    }
+    sendToWindow(win, event);
+    if (
+      extras.quickActionWindow &&
+      (event.type === 'status' || event.type === 'ghost' || event.type === 'error' || event.type === 'suggestion')
+    ) {
+      sendToWindow(extras.quickActionWindow, event);
+    }
   };
   const unsubscribe = service.subscribe(send);
 
+  // ── Quick Action overlay ──────────────────────────────────────────────────
+  handle(IPC.quickActionTrigger, (raw) => {
+    const cmd = parseQuickActionCommand(raw);
+    if (!cmd.ok) return cmd;
+    if (!extras.quickAction) return err('INTERNAL', 'Quick Action controller is unavailable.');
+    return ok(extras.quickAction.trigger(cmd.value));
+  });
+
+  handle(IPC.quickActionHide, () => {
+    extras.quickAction?.hideOverlay();
+    return ok({ hidden: true });
+  });
+
+  handle(IPC.quickActionShowMain, () => {
+    extras.quickAction?.showMainWindow(true);
+    return ok({ shown: true });
+  });
+
+  handle(IPC.quickActionGetState, () => {
+    if (!extras.quickAction) return err('INTERNAL', 'Quick Action controller is unavailable.');
+    return ok(extras.quickAction.getState());
+  });
+
+  handle(IPC.quickActionSetHeight, (raw) => {
+    const height = parseQuickActionHeight(raw);
+    if (!height.ok) return height;
+    extras.quickAction?.setHeight(height.value);
+    return ok({ height: height.value });
+  });
+
+  const onQuickActionReportState = (event: IpcMainEvent, raw: unknown): void => {
+    if (!trusted(event)) return;
+    const parsed = parseQuickActionUiReport(raw);
+    if (!parsed.ok) return;
+    extras.quickAction?.reportUiState(parsed.value);
+  };
+  ipcMain.on(IPC.quickActionReportState, onQuickActionReportState);
+
+  // ── Speaker attribution & interview calibration ───────────────────────────
+  handle(IPC.speakerGetState, () => (suggestionService ? ok(suggestionService.getSpeakerState()) : noAi()));
+
+  handle(IPC.speakerSetRole, (raw) => {
+    if (!suggestionService) return noAi();
+    const parsed = parseSetSpeakerRole(raw);
+    if (!parsed.ok) return parsed;
+    return ok(suggestionService.setSpeakerRole(parsed.value.speakerId, parsed.value.role));
+  });
+
+  handle(IPC.speakerStartCalibration, (raw) => {
+    if (!suggestionService) return noAi();
+    const inPersonMode =
+      typeof raw === 'object' && raw !== null && typeof (raw as { inPersonMode?: unknown }).inPersonMode === 'boolean'
+        ? (raw as { inPersonMode: boolean }).inPersonMode
+        : undefined;
+    return ok(suggestionService.startSpeakerCalibration(inPersonMode !== undefined ? { inPersonMode } : undefined));
+  });
+
+  handle(IPC.speakerFinishCalibration, (raw) => {
+    if (!suggestionService) return noAi();
+    if (raw === undefined || raw === null) return ok(suggestionService.finishSpeakerCalibration());
+    const speakerId = parseSpeakerId(raw);
+    return speakerId.ok ? ok(suggestionService.finishSpeakerCalibration(speakerId.value)) : speakerId;
+  });
+
+  handle(IPC.speakerSetInPersonMode, (raw) => {
+    if (!suggestionService) return noAi();
+    if (typeof raw !== 'boolean') return err('INVALID_REQUEST', 'Expected boolean for in-person mode.');
+    return ok(suggestionService.setInPersonMode(raw));
+  });
+
   // ── Window ────────────────────────────────────────────────────────────────
   ipcMain.handle(IPC.windowMinimize, (event) => {
-    if (trusted(event)) win.minimize();
+    if (!trusted(event)) return;
+    if (extras.windowLifecycle) extras.windowLifecycle.minimize();
+    else win.minimize();
+  });
+  ipcMain.handle(IPC.windowHide, (event) => {
+    if (!trusted(event)) return;
+    if (extras.windowLifecycle) extras.windowLifecycle.hide();
+    else win.hide();
   });
   ipcMain.handle(IPC.windowClose, (event) => {
-    if (trusted(event)) win.close();
+    if (!trusted(event)) return;
+    if (extras.windowLifecycle) extras.windowLifecycle.exitApplication();
+    else win.close();
+  });
+  ipcMain.handle(IPC.windowExit, (event) => {
+    if (!trusted(event)) return;
+    if (extras.windowLifecycle) extras.windowLifecycle.exitApplication();
+    else win.close();
   });
   handle(IPC.windowSetMode, (raw) => {
     if (raw !== 'compact' && raw !== 'expanded') return err('INVALID_REQUEST', 'Unknown window mode.');
@@ -396,6 +528,29 @@ export function registerIpc(
     }
     return ok({ ignore, forward: forward ?? true });
   });
+  handle(IPC.windowEnterTyping, () => {
+    if (!extras.focusProtection) return err('INTERNAL', 'Focus protection service is unavailable.');
+    return ok({ active: extras.focusProtection.enterTypingMode(win) });
+  });
+  handle(IPC.windowExitTyping, () => {
+    if (!extras.focusProtection) return ok({ active: false });
+    extras.focusProtection.exitTypingMode(win);
+    return ok({ active: extras.focusProtection.isTypingMode() });
+  });
+  handle(IPC.focusProtectionStatus, () => {
+    if (!extras.focusProtection) {
+      return ok({
+        active: true,
+        typingMode: false,
+        platform: process.platform,
+        backend: 'electron',
+        nativeHooked: false,
+        hasSavedForeground: false,
+        detail: 'Using Electron focusable:false + showInactive().',
+      });
+    }
+    return ok(extras.focusProtection.getStatus());
+  });
   handle(IPC.decoyCursorShow, (raw) => {
     if (typeof raw !== 'object' || raw === null) return err('INVALID_REQUEST', 'Expected object with coordinates.');
     const { x, y } = raw as { x: number; y: number };
@@ -412,6 +567,7 @@ export function registerIpc(
     unsubscribe();
     ipcMain.removeListener(IPC.audioChunk, onAudioChunk);
     ipcMain.removeListener(IPC.diagLog, onDiagLog);
+    ipcMain.removeListener(IPC.quickActionReportState, onQuickActionReportState);
     for (const channel of Object.values(IPC)) ipcMain.removeHandler(channel);
   };
 }

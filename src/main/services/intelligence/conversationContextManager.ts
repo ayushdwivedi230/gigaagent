@@ -39,8 +39,8 @@ export class ConversationContextManager {
       this.turns.shift();
     }
 
-    // Update active topic & language
-    if (intentMeta) {
+    // Update active topic & language from interviewer / question turns (never let candidate SELF answers hijack topic memory)
+    if (intentMeta && speaker === 'system') {
       if (intentMeta.programmingLanguage) {
         this.primaryLanguage = intentMeta.programmingLanguage;
       }

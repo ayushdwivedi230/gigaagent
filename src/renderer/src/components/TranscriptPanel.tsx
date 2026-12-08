@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { formatClock } from '@shared/format';
-import type { TranscriptSegment } from '@shared/types';
+import type { SpeakerRole, TranscriptSegment } from '@shared/types';
 import { Icon } from './Icon';
 
 interface TranscriptPanelProps {
@@ -8,18 +8,67 @@ interface TranscriptPanelProps {
   live: boolean;
   onAsk?: (text: string) => void;
   onClear?: () => void;
+  onSetSpeakerRole?: (speakerId: string, role: SpeakerRole) => void;
   title?: string;
 }
 
-const Row = memo(function Row({ segment, onAsk }: { segment: TranscriptSegment; onAsk?: ((text: string) => void) | undefined }) {
-  const other = segment.speaker === 'system';
+function roleLabel(segment: TranscriptSegment): string {
+  switch (segment.speakerRole) {
+    case 'SELF':
+      return 'You';
+    case 'INTERVIEWER':
+      return 'Interviewer';
+    case 'OTHER':
+      return 'Other';
+    case 'UNKNOWN':
+      return 'Unknown';
+    default:
+      return segment.speaker === 'system' ? 'Other' : 'You';
+  }
+}
+
+const Row = memo(function Row({
+  segment,
+  onAsk,
+  onSetSpeakerRole,
+}: {
+  segment: TranscriptSegment;
+  onAsk?: ((text: string) => void) | undefined;
+  onSetSpeakerRole?: ((speakerId: string, role: SpeakerRole) => void) | undefined;
+}) {
+  const other = segment.speakerRole ? segment.speakerRole !== 'SELF' : segment.speaker === 'system';
+  const label = roleLabel(segment);
+  const confPct = typeof segment.speakerConfidence === 'number' ? Math.round(segment.speakerConfidence * 100) : null;
   return (
     <li className={`tline${other ? ' tline--other' : ''}${segment.isFinal ? '' : ' tline--interim'}`}>
       <span className="tline__meta">
-        <span className="tline__speaker" title={other ? 'Heard through system audio' : 'Heard through your microphone'}>
-          {other ? 'Other' : 'You'}
+        <span
+          className="tline__speaker"
+          title={
+            segment.speakerId
+              ? `${label} (${segment.speakerId}${confPct !== null ? ` · ${confPct}%` : ''})`
+              : other
+                ? 'Heard through system audio'
+                : 'Heard through your microphone'
+          }
+        >
+          {label}
         </span>
         <time className="tline__time">{formatClock(segment.startMs)}</time>
+        {onSetSpeakerRole && segment.isFinal && segment.speakerId && segment.speakerRole !== 'SELF' && (
+          <select
+            className="tline__role-select"
+            aria-label={`Correct speaker role for ${segment.speakerId}`}
+            value={segment.speakerRole ?? 'UNKNOWN'}
+            onChange={(e) => onSetSpeakerRole(segment.speakerId!, e.target.value as SpeakerRole)}
+            title="Correct speaker role"
+          >
+            <option value="INTERVIEWER">Interviewer</option>
+            <option value="OTHER">Other</option>
+            <option value="SELF">You</option>
+            <option value="UNKNOWN">Unknown</option>
+          </select>
+        )}
       </span>
       <span className="tline__text">{segment.text}</span>
       {onAsk && segment.isFinal && (
@@ -35,7 +84,7 @@ const Row = memo(function Row({ segment, onAsk }: { segment: TranscriptSegment; 
  * Transcript with search. Rows use CSS content-visibility so thousands of lines stay cheap to
  * lay out; the list sticks to the newest line unless the reader has scrolled up.
  */
-export const TranscriptPanel = memo(function TranscriptPanel({ segments, live, onAsk, onClear, title = 'Transcript' }: TranscriptPanelProps) {
+export const TranscriptPanel = memo(function TranscriptPanel({ segments, live, onAsk, onClear, onSetSpeakerRole, title = 'Transcript' }: TranscriptPanelProps) {
   const [query, setQuery] = useState('');
   const [pinned, setPinned] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
@@ -83,7 +132,7 @@ export const TranscriptPanel = memo(function TranscriptPanel({ segments, live, o
         ) : (
           <ol className="tlines">
             {visible.map((s) => (
-              <Row key={s.id} segment={s} onAsk={onAsk} />
+              <Row key={s.id} segment={s} onAsk={onAsk} onSetSpeakerRole={onSetSpeakerRole} />
             ))}
           </ol>
         )}

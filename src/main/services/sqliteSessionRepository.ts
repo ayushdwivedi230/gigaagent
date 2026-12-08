@@ -13,6 +13,7 @@ import type {
   SessionSummary,
   SourceKind,
   SpeakerKind,
+  SpeakerRole,
   SuggestionItem,
   TranscriptSearchHit,
   TranscriptSegment,
@@ -112,6 +113,17 @@ export const MIGRATIONS: SchemaMigration[] = [
       if (!columns.includes('meta')) db.run("ALTER TABLE suggestions ADD COLUMN meta TEXT NOT NULL DEFAULT '{}';");
     },
   },
+  {
+    version: 4,
+    description: 'Phase 8: speaker attribution metadata on transcript_segments',
+    up: (db: SqlJsDatabase) => {
+      const info = db.exec('PRAGMA table_info(transcript_segments);');
+      const columns = info[0]?.values?.map((col) => col[1]) || [];
+      if (!columns.includes('speaker_role')) db.run('ALTER TABLE transcript_segments ADD COLUMN speaker_role TEXT;');
+      if (!columns.includes('speaker_id')) db.run('ALTER TABLE transcript_segments ADD COLUMN speaker_id TEXT;');
+      if (!columns.includes('speaker_confidence')) db.run('ALTER TABLE transcript_segments ADD COLUMN speaker_confidence REAL;');
+    },
+  },
 ];
 
 /** Suggestion fields persisted as JSON so history shows answers exactly as they were generated. */
@@ -153,7 +165,14 @@ export class SqliteSessionRepository implements SessionRepository, LibraryStore 
   }
 
   static async create(options: SqliteRepositoryOptions = {}): Promise<SqliteSessionRepository> {
-    const SQL = await initSqlJs();
+    const locateFile = (file: string): string => {
+      try {
+        return require.resolve(`sql.js/dist/${file}`);
+      } catch {
+        return file;
+      }
+    };
+    const SQL = await initSqlJs({ locateFile });
     const filePath = options.filePath ?? null;
 
     let db: SqlJsDatabase = new SQL.Database();
@@ -346,10 +365,13 @@ export class SqliteSessionRepository implements SessionRepository, LibraryStore 
     }
 
     this.db.run(
-      `INSERT INTO transcript_segments (id, session_id, speaker, start_ms, end_ms, text, is_final)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO transcript_segments (id, session_id, speaker, speaker_role, speaker_id, speaker_confidence, start_ms, end_ms, text, is_final)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id, id) DO UPDATE SET
          speaker = excluded.speaker,
+         speaker_role = excluded.speaker_role,
+         speaker_id = excluded.speaker_id,
+         speaker_confidence = excluded.speaker_confidence,
          start_ms = excluded.start_ms,
          end_ms = excluded.end_ms,
          text = excluded.text,
@@ -358,6 +380,9 @@ export class SqliteSessionRepository implements SessionRepository, LibraryStore 
         segment.id,
         segment.sessionId,
         speaker,
+        segment.speakerRole ?? null,
+        segment.speakerId ?? null,
+        typeof segment.speakerConfidence === 'number' ? segment.speakerConfidence : null,
         segment.startMs,
         segment.endMs ?? null,
         segment.text,
@@ -456,7 +481,7 @@ export class SqliteSessionRepository implements SessionRepository, LibraryStore 
 
     // Segments in chronological order
     const segStmt = this.db.prepare(
-      `SELECT id, session_id, speaker, start_ms, end_ms, text, is_final
+      `SELECT id, session_id, speaker, speaker_role, speaker_id, speaker_confidence, start_ms, end_ms, text, is_final
        FROM transcript_segments
        WHERE session_id = ?
        ORDER BY start_ms ASC, rowid ASC;`
@@ -466,7 +491,7 @@ export class SqliteSessionRepository implements SessionRepository, LibraryStore 
     const segments: TranscriptSegment[] = [];
     while (segStmt.step()) {
       const segRow = segStmt.getAsObject() as Record<string, unknown>;
-      segments.push({
+      const seg: TranscriptSegment = {
         id: String(segRow.id),
         sessionId: String(segRow.session_id),
         speaker: (segRow.speaker as SpeakerKind) || 'user',
@@ -474,7 +499,11 @@ export class SqliteSessionRepository implements SessionRepository, LibraryStore 
         endMs: segRow.end_ms !== null && segRow.end_ms !== undefined ? Number(segRow.end_ms) : null,
         text: String(segRow.text),
         isFinal: Boolean(segRow.is_final),
-      });
+      };
+      if (typeof segRow.speaker_role === 'string' && segRow.speaker_role) seg.speakerRole = segRow.speaker_role as SpeakerRole;
+      if (typeof segRow.speaker_id === 'string' && segRow.speaker_id) seg.speakerId = segRow.speaker_id;
+      if (typeof segRow.speaker_confidence === 'number') seg.speakerConfidence = segRow.speaker_confidence;
+      segments.push(seg);
     }
     segStmt.free();
 

@@ -8,3 +8,7 @@ export * from './modeConfigurationService';
 export * from './promptBuilder';
 export * from './responseQualityController';
 export * from './responseOrchestrator';
+export * from './speakerAttributionService';
+export * from './utteranceBuffer';
+export * from './interviewQuestionClassifier';
+export * from './interviewTurnManager';

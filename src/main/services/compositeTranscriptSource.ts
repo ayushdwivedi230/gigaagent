@@ -7,6 +7,7 @@ import { SystemAudioTranscriptSource } from './systemAudioTranscriptSource';
 export interface CompositeSourceOptions {
   settingsService: SettingsService;
   clock?: () => number;
+  onUtteranceEnd?: (info: { speaker: 'user' | 'system'; speakerId: string; lastWordEndMs: number }) => void;
 }
 
 /**
@@ -23,8 +24,16 @@ export class CompositeTranscriptSource implements TranscriptSource {
   private running = false;
 
   constructor(options: CompositeSourceOptions) {
-    this.micSource = new MicrophoneTranscriptSource(options);
-    this.sysSource = new SystemAudioTranscriptSource(options);
+    this.micSource = new MicrophoneTranscriptSource({
+      settingsService: options.settingsService,
+      clock: options.clock,
+      onUtteranceEnd: options.onUtteranceEnd,
+    });
+    this.sysSource = new SystemAudioTranscriptSource({
+      settingsService: options.settingsService,
+      clock: options.clock,
+      onUtteranceEnd: options.onUtteranceEnd,
+    });
   }
 
   async start(

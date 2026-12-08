@@ -12,14 +12,18 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "start": "electron-vite preview",
     "preview": "electron-vite preview",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "test": "tsx --test \"tests/**/*.test.ts\"",
-    "package": "npm run build && electron-builder --win --config electron-builder.yml"
+    "package": "npm run build && electron-builder --win --config electron-builder.yml",
+    "package:win": "npm run build && electron-builder --win --config electron-builder.yml",
+    "package:dir": "npm run build && electron-builder --win --dir --config electron-builder.yml"
   },
   "dependencies": {
+    "koffi": "^3.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "sql.js": "^1.15.2"
@@ -31,6 +35,7 @@
     "@types/sql.js": "^1.4.11",
     "@vitejs/plugin-react": "^4.3.1",
     "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.3",

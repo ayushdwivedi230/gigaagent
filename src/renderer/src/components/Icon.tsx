@@ -44,6 +44,8 @@ const PATHS = {
   activity: 'M3 12h4l2.5-7 5 14 2.5-7h4',
   pin: 'M9 4h6l-1 6 3.5 3.5h-11L10 10 9 4ZM12 13.5V20',
   external: 'M14 5h5v5M19 5l-8 8M11 6H5v13h13v-6',
+  eyeOff: 'M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.3 4.4M6.6 6.6A17.7 17.7 0 0 0 2 12s3.5 7 10 7a10.2 10.2 0 0 0 4.4-1',
+  power: 'M12 3v9M18.4 6.6a9 9 0 1 1-12.8 0',
 } as const;
 
 export type IconName = keyof typeof PATHS;

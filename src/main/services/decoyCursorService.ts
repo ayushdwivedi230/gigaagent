@@ -69,7 +69,9 @@ export class DecoyCursorService {
         },
       });
 
-      // Decoy window MUST be captured by screen share
+      // Decoy window MUST be captured by screen share and never steal foreground focus
+      this.window.setSkipTaskbar(true);
+      this.window.setAlwaysOnTop(true, 'screen-saver');
       this.window.setContentProtection(false);
       this.window.setIgnoreMouseEvents(true);
 

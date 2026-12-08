@@ -18,6 +18,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
     toggleWindow: 'CommandOrControl+Shift+G',
     quickAsk: 'CommandOrControl+Shift+K',
     captureScreen: 'CommandOrControl+Shift+J',
+    quickAction: 'CommandOrControl+Space',
+    focusInput: 'CommandOrControl+Shift+I',
   },
   layout: {
     expanded: false,
@@ -123,6 +125,8 @@ export function sanitizePreferences(input: unknown, base: Preferences = DEFAULT_
       toggleWindow: accel(sc.toggleWindow, base.shortcuts.toggleWindow),
       quickAsk: accel(sc.quickAsk, base.shortcuts.quickAsk),
       captureScreen: accel(sc.captureScreen, base.shortcuts.captureScreen),
+      quickAction: accel(sc.quickAction, base.shortcuts.quickAction),
+      focusInput: accel(sc.focusInput, base.shortcuts.focusInput),
     },
     layout: {
       expanded: bool(l.expanded, base.layout.expanded),

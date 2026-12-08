@@ -133,9 +133,14 @@ export class ResponseOrchestrator {
       return { ok: true, value: null };
     }
 
-    // Step 4: Check mode profile auto-answer rules (e.g. meeting interruptions)
-    if (!request.isManual && !profile.shouldAutoAnswerSpeech(intentMeta, speaker)) {
-      logDiag('Orchestrator:ModeSuppressed', 'Response suppressed by mode profile', { mode, intent: intentMeta.intent });
+    // Step 4: Check mode profile auto-answer rules (e.g. SELF suppression & meeting interruptions)
+    if (!request.isManual && !profile.shouldAutoAnswerSpeech(intentMeta, speaker, request.speakerRole)) {
+      logDiag('Orchestrator:ModeSuppressed', 'Response suppressed by mode profile', {
+        mode,
+        intent: intentMeta.intent,
+        speaker,
+        speakerRole: request.speakerRole,
+      });
       this.contextManager.addTurn(speaker, text, intentMeta);
       return { ok: true, value: null };
     }

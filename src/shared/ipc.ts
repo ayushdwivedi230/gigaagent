@@ -2,8 +2,12 @@ import type {
   AskOptions,
   ClientSettings,
   ExportSessionRequest,
+  FocusProtectionStatus,
   LibraryItem,
   LibraryQuery,
+  QuickActionCommand,
+  QuickActionOverlayState,
+  QuickActionUiReport,
   RunToolRequest,
   SaveLibraryItemRequest,
   TranscriptSearchHit,
@@ -17,6 +21,8 @@ import type {
   SessionEvent,
   SessionSnapshot,
   SessionSummary,
+  SpeakerIntelligenceSnapshot,
+  SpeakerRole,
   StartSessionRequest,
   SuggestionItem,
   UpdateSettingsRequest,
@@ -50,7 +56,9 @@ export const IPC = {
   diagLog: 'diag:log',
   event: 'session:event',
   windowMinimize: 'window:minimize',
+  windowHide: 'window:hide',
   windowClose: 'window:close',
+  windowExit: 'window:exit',
   invisibilityGet: 'invisibility:get',
   invisibilitySet: 'invisibility:set',
   aiCancel: 'ai:cancel',
@@ -66,9 +74,23 @@ export const IPC = {
   windowSetMode: 'window:set-mode',
   windowSetAlwaysOnTop: 'window:set-always-on-top',
   windowSetIgnoreMouseEvents: 'window:set-ignore-mouse-events',
+  windowEnterTyping: 'window:enter-typing',
+  windowExitTyping: 'window:exit-typing',
+  focusProtectionStatus: 'window:focus-protection-status',
   decoyCursorShow: 'decoy-cursor:show',
   decoyCursorHide: 'decoy-cursor:hide',
   sessionPause: 'session:pause',
+  quickActionTrigger: 'quick-action:trigger',
+  quickActionHide: 'quick-action:hide',
+  quickActionShowMain: 'quick-action:show-main',
+  quickActionGetState: 'quick-action:get-state',
+  quickActionReportState: 'quick-action:report-state',
+  quickActionSetHeight: 'quick-action:set-height',
+  speakerGetState: 'speaker:get-state',
+  speakerSetRole: 'speaker:set-role',
+  speakerStartCalibration: 'speaker:start-calibration',
+  speakerFinishCalibration: 'speaker:finish-calibration',
+  speakerSetInPersonMode: 'speaker:set-in-person-mode',
 } as const;
 
 /** The only surface the renderer can use to reach the main process (exposed as window.api). */
@@ -141,10 +163,15 @@ export interface MeetingAssistantApi {
   /** Frameless window controls. */
   window: {
     minimize(): void;
+    hide(): void;
     close(): void;
+    exit(): void;
     setMode(mode: WindowMode): Promise<Result<{ mode: WindowMode }>>;
     setAlwaysOnTop(value: boolean): Promise<Result<{ alwaysOnTop: boolean }>>;
     setIgnoreMouseEvents(ignore: boolean, options?: { forward?: boolean }): Promise<Result<{ ignore: boolean; forward?: boolean }>>;
+    enterTypingMode(): Promise<Result<{ active: boolean }>>;
+    exitTypingMode(): Promise<Result<{ active: boolean }>>;
+    getFocusProtectionStatus(): Promise<Result<FocusProtectionStatus>>;
     showDecoyCursor(point: { x: number; y: number }): Promise<Result<{ shown: boolean }>>;
     hideDecoyCursor(): Promise<Result<{ hidden: boolean }>>;
   };
@@ -152,6 +179,23 @@ export interface MeetingAssistantApi {
   invisibility: {
     getStatus(): Promise<Result<InvisibilityStatus>>;
     setEnabled(enabled: boolean): Promise<Result<InvisibilityStatus>>;
+  };
+  /** Keyboard-first Quick Action floating overlay controls. */
+  quickAction: {
+    trigger(command: QuickActionCommand): Promise<Result<{ accepted: boolean }>>;
+    hide(): Promise<Result<{ hidden: boolean }>>;
+    showMainWindow(): Promise<Result<{ shown: boolean }>>;
+    getState(): Promise<Result<QuickActionOverlayState>>;
+    reportState(report: QuickActionUiReport): void;
+    setHeight(height: number): Promise<Result<{ height: number }>>;
+  };
+  /** Interview speaker identification, calibration, and turn-state controls. */
+  speaker: {
+    getState(): Promise<Result<SpeakerIntelligenceSnapshot>>;
+    setRole(speakerId: string, role: SpeakerRole): Promise<Result<SpeakerIntelligenceSnapshot>>;
+    startCalibration(options?: { inPersonMode?: boolean }): Promise<Result<SpeakerIntelligenceSnapshot>>;
+    finishCalibration(interviewerSpeakerId?: string): Promise<Result<SpeakerIntelligenceSnapshot>>;
+    setInPersonMode(enabled: boolean): Promise<Result<SpeakerIntelligenceSnapshot>>;
   };
   /** Subscribe to main-process events. Returns an unsubscribe function. */
   onEvent(listener: (event: SessionEvent) => void): () => void;

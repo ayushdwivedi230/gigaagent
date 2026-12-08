@@ -19,7 +19,11 @@ test('SuggestionService produces heuristic suggestions for interview mode', asyn
   const segment: TranscriptSegment = {
     id: 'seg_1',
     sessionId: 'session_123',
-    speaker: 'user',
+    speaker: 'system',
+    speakerId: 'sys:0',
+    speakerRole: 'INTERVIEWER',
+    speakerConfidence: 0.95,
+    speechFinal: true,
     startMs: 0,
     endMs: 1000,
     text: 'Could you walk me through your background and project experience?',
@@ -28,8 +32,8 @@ test('SuggestionService produces heuristic suggestions for interview mode', asyn
 
   service.handleSegment(segment);
 
-  // Wait for debounce timer to fire
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  // Wait for utterance completion flush
+  await new Promise((resolve) => setTimeout(resolve, 260));
 
   assert.equal(suggestions.length, 1);
   assert.equal(suggestions[0]?.sessionId, 'session_123');

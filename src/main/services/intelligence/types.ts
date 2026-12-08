@@ -1,4 +1,4 @@
-import type { AnswerAction, AnswerFormat, SessionMode } from '@shared/types';
+import type { AnswerAction, AnswerFormat, SessionMode, SpeakerRole } from '@shared/types';
 
 export const TECHNICAL_INTENTS = [
   'CODE_GENERATION',
@@ -121,6 +121,7 @@ export interface QualityValidationResult {
 export interface OrchestrationRequest {
   text: string;
   speaker?: 'user' | 'system' | undefined;
+  speakerRole?: SpeakerRole | undefined;
   mode?: SessionMode | undefined;
   context?: string | undefined;
   isManual?: boolean | undefined;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PANEL_MAX, PANEL_MIN } from '@shared/settings';
+import { resolveQuickAskRequest } from '@shared/quickAction';
 import type { AnswerAction, AnswerFormat, LibraryItem, SessionMode, SourceKind, SuggestionItem } from '@shared/types';
 import { useAssistant } from './state/useAssistant';
 import { AnswerPanel } from './components/AnswerPanel';
@@ -11,6 +12,7 @@ import { InsightsPanel } from './components/InsightsPanel';
 import { LibraryPanel } from './components/LibraryPanel';
 import { ScreenContext } from './components/ScreenContext';
 import { SessionBar } from './components/SessionBar';
+import { SpeakerStatusBar } from './components/SpeakerStatusBar';
 import { SettingsDialog } from './components/SettingsDialog';
 import type { SettingsSection } from './components/SettingsDialog';
 import { Splitter } from './components/Splitter';
@@ -144,13 +146,16 @@ export default function App() {
       } else if (mod && e.shiftKey && key === 'h') {
         e.preventDefault();
         toggleGhost();
+      } else if (e.key === 'Escape' && a.typingMode) {
+        e.preventDefault();
+        void a.exitTypingMode();
       } else if (e.key === 'Escape' && !settingsOpen && a.isGenerating) {
         a.cancel();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [a.cancel, a.isGenerating, focusAsk, openSettings, settingsOpen, toggleGhost, toggleSession, toggleWindow]);
+  }, [a.cancel, a.exitTypingMode, a.isGenerating, a.typingMode, focusAsk, openSettings, settingsOpen, toggleGhost, toggleSession, toggleWindow]);
 
   // ── Global shortcuts relayed from the main process ───────────────────────
   useEffect(() => {
@@ -163,6 +168,81 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [a.shortcut]);
+
+  // ── Quick Action overlay commands relayed from the main process ─────────
+  useEffect(() => {
+    const cmd = a.quickActionCommand;
+    if (!cmd) return;
+
+    void (async () => {
+      switch (cmd.command) {
+        case 'ask-ai': {
+          if (a.isGenerating) return;
+          const resolved = resolveQuickAskRequest(a.liveSegments, Boolean(a.activeScreenshot), prefs.privacy.allowCloudScreenshots);
+          if (!resolved.ok) {
+            a.notify('info', resolved.reason);
+            a.reportQuickActionFeedback({ kind: 'error', text: resolved.reason, at: Date.now() });
+            return;
+          }
+          setCompactTab('answer');
+          void winApi?.quickAction.showMainWindow();
+          const result = resolved.useVisionOnly
+            ? await a.analyzeScreen(resolved.question)
+            : await a.ask(resolved.question, resolved.context ? { context: resolved.context } : {});
+          if (result) {
+            a.reportQuickActionFeedback({ kind: 'success', text: `Answer ready: ${result.title}`, at: Date.now() });
+          }
+          break;
+        }
+        case 'capture-screen': {
+          if (a.isCapturingScreen) return;
+          setCompactTab('context');
+          setRightTab('screen');
+          const shot = await a.captureScreen();
+          if (shot) {
+            a.reportQuickActionFeedback({ kind: 'success', text: 'Screenshot ready. Confirm to analyze or Discard.', at: Date.now() });
+          }
+          break;
+        }
+        case 'confirm-screen': {
+          const confirmed = await a.confirmScreenshot();
+          if (!confirmed) return;
+          setCompactTab('answer');
+          setRightTab('screen');
+          void winApi?.quickAction.showMainWindow();
+          const result = await a.analyzeScreen('Analyze this screenshot and answer the question, code problem, or error shown.');
+          if (result) {
+            a.reportQuickActionFeedback({ kind: 'success', text: `Screen analysis ready: ${result.title}`, at: Date.now() });
+          }
+          break;
+        }
+        case 'discard-screen': {
+          await a.discardScreenshot();
+          a.reportQuickActionFeedback({ kind: 'info', text: 'Pending screenshot discarded.', at: Date.now() });
+          break;
+        }
+        case 'toggle-voice': {
+          if (snapshot.status === 'idle') {
+            const started = await a.start(mode, 'microphone');
+            if (started) {
+              a.reportQuickActionFeedback({ kind: 'success', text: 'Microphone capture started.', at: Date.now() });
+            }
+          } else if (snapshot.status === 'active') {
+            const stopped = await a.stop();
+            if (stopped) {
+              a.reportQuickActionFeedback({ kind: 'info', text: 'Microphone capture stopped.', at: Date.now() });
+            }
+          }
+          break;
+        }
+        case 'cancel': {
+          if (a.isGenerating) a.cancel();
+          break;
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.quickActionCommand]);
 
   // Success/info notices clear themselves; errors stay until dismissed.
   useEffect(() => {
@@ -268,9 +348,27 @@ export default function App() {
       transcriptLines={Math.min(12, finalLines)}
       profileName={profileName}
       onQuickCapture={onQuickCapture}
+      typingMode={a.typingMode}
+      focusShortcut={prefs.shortcuts.focusInput}
+      onEnterTypingMode={() => {
+        setCompactTab('answer');
+        void a.enterTypingMode().then((ok) => {
+          if (ok) requestAnimationFrame(() => askRef.current?.focus());
+        });
+      }}
+      onExitTypingMode={() => void a.exitTypingMode()}
     />
   );
-  const transcript = <TranscriptPanel segments={a.liveSegments} live={isRunning} onAsk={onAsk} onClear={a.clearLiveSegments} title="Live transcript" />;
+  const transcript = (
+    <TranscriptPanel
+      segments={a.liveSegments}
+      live={isRunning}
+      onAsk={onAsk}
+      onClear={a.clearLiveSegments}
+      onSetSpeakerRole={(speakerId, role) => void a.setSpeakerRole(speakerId, role)}
+      title="Live transcript"
+    />
+  );
   const history = (
     <HistoryPanel
       history={a.history}
@@ -323,15 +421,29 @@ export default function App() {
   const { leftCollapsed, rightCollapsed } = prefs.layout;
 
   return (
-    <div className={`app app--${expanded ? 'expanded' : 'compact'}`} data-ready={a.ready}>
+    <div
+      className={`app app--${expanded ? 'expanded' : 'compact'}`}
+      data-ready={a.ready}
+      onPointerDownCapture={(e) => {
+        if (!a.typingMode && (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
+          const target = e.target as HTMLElement | null;
+          if (target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'range'].includes((target as HTMLInputElement).type)))) {
+            void a.enterTypingMode().then((ok) => {
+              if (ok) requestAnimationFrame(() => target.focus());
+            });
+          }
+        }
+      }}
+    >
       <TitleBar
         ghost={a.ghost}
         onToggleGhost={toggleGhost}
         windowMode={a.windowMode}
         onToggleWindowMode={toggleWindow}
         onOpenSettings={() => openSettings()}
+        onHide={() => winApi?.window.hide()}
         onMinimize={() => winApi?.window.minimize()}
-        onClose={() => winApi?.window.close()}
+        onExit={() => winApi?.window.exit()}
       />
       <SessionBar
         snapshot={snapshot}
@@ -344,6 +456,16 @@ export default function App() {
         onStop={toggleSession}
         onPause={(paused) => void a.setPaused(paused)}
       />
+
+      {isRunning && (
+        <SpeakerStatusBar
+          info={a.speakerIntelligence}
+          onSetRole={(speakerId, role) => void a.setSpeakerRole(speakerId, role)}
+          onStartCalibration={(inPerson) => void a.startSpeakerCalibration(inPerson)}
+          onFinishCalibration={(id) => void a.finishSpeakerCalibration(id)}
+          onSetInPersonMode={(enabled) => void a.setInPersonMode(enabled)}
+        />
+      )}
 
       {a.notice && (
         <div className={`notice notice--${a.notice.kind}`} role={a.notice.kind === 'error' ? 'alert' : 'status'}>
@@ -467,6 +589,7 @@ export default function App() {
           void a.updatePrefs({ layout: { alwaysOnTop: v } });
           void winApi?.window.setAlwaysOnTop(v);
         }}
+        onExit={() => winApi?.window.exit()}
       />
     </div>
   );

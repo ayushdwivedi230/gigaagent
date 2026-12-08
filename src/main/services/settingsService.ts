@@ -57,6 +57,7 @@ export class SettingsService {
       maskedSttKey: mask(effectiveStt),
       maskedGeminiKey: mask(effectiveGemini),
       screenShareInvisibility: this.cached.screenShareInvisibility ?? true,
+      startWithWindows: this.cached.startWithWindows ?? false,
       preferences: this.getPreferences(),
       credentialStorage: this.getCredentialStorage(),
     };
@@ -75,6 +76,9 @@ export class SettingsService {
     }
     if (typeof updates.screenShareInvisibility === 'boolean') {
       this.cached.screenShareInvisibility = updates.screenShareInvisibility;
+    }
+    if (typeof updates.startWithWindows === 'boolean') {
+      this.cached.startWithWindows = updates.startWithWindows;
     }
     if (updates.preferences !== undefined) {
       this.cached.preferences = sanitizePreferences(mergeDeep(this.getPreferences(), updates.preferences), this.getPreferences());
@@ -101,6 +105,7 @@ export class SettingsService {
       sttApiKey: process.env.DEEPGRAM_API_KEY || '',
       geminiApiKey: process.env.GEMINI_API_KEY || '',
       screenShareInvisibility: true,
+      startWithWindows: false,
       preferences: DEFAULT_PREFERENCES,
     };
 
@@ -136,12 +141,14 @@ export class SettingsService {
 
       const screenShareInvisibility =
         parsed.screenShareInvisibility !== undefined ? Boolean(parsed.screenShareInvisibility) : true;
+      const startWithWindows = parsed.startWithWindows === true;
 
       return {
         sttProvider,
         sttApiKey,
         geminiApiKey,
         screenShareInvisibility,
+        startWithWindows,
         preferences: sanitizePreferences(parsed.preferences),
       };
     } catch {
@@ -165,6 +172,7 @@ export class SettingsService {
       const dataToSave: Record<string, unknown> = {
         sttProvider: this.cached.sttProvider,
         screenShareInvisibility: this.cached.screenShareInvisibility ?? true,
+        startWithWindows: this.cached.startWithWindows ?? false,
         preferences: this.getPreferences(),
       };
 

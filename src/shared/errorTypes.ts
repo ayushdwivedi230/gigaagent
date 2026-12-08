@@ -35,6 +35,8 @@ export interface DiagnosticsSnapshot {
   credentialStorage?: import('./types').CredentialStorage;
   microphonePermission?: string;
   processes?: Array<{ type: string; memoryMb: number; cpuPercent: number }>;
+  speakerIntelligence?: import('./types').SpeakerIntelligenceSnapshot | undefined;
+  focusProtection?: import('./types').FocusProtectionStatus | undefined;
 }
 
 /** Local-only counters for this run. Nothing here is transmitted anywhere. */
@@ -48,5 +50,5 @@ export interface AiUsage {
   outputTokens: number;
 }
 
-export type DiagnosticsExtras = Pick<DiagnosticsSnapshot, 'ghost' | 'credentialStorage' | 'microphonePermission' | 'processes'>;
+export type DiagnosticsExtras = Pick<DiagnosticsSnapshot, 'ghost' | 'credentialStorage' | 'microphonePermission' | 'processes' | 'speakerIntelligence' | 'focusProtection'>;
 

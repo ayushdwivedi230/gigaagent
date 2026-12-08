@@ -15,20 +15,23 @@ export class QuestionDetector {
   private static readonly FOLLOW_UP_PATTERNS = [
     /\b(so what happens next|what happens next|what about|how about|can you optimize|optimize (it|this|that)|give me an example( of that)?|now explain|show me an example|what if|why is that|can you elaborate|what does that mean|any edge cases|what is the time complexity|what is the space complexity|how would you scale (this|it)|now do it in|can we do better)\b/i,
     /\b(give me an example|explain (that|this|the above)|walk me through (that|this)|what about the edge cases|can you make it faster)\b/i,
+    /\b(what are (its|their|the) (advantages|disadvantages|benefits|drawbacks|limitations|trade-?offs)|can you give (me )?an example (using|with|of)|how does (it|that|this) (work|scale|handle)|why would (we|you) use (that|it))\b/i,
   ];
 
   private static readonly IMPERATIVE_INSTRUCTION_START = [
-    /^(please\s+|kindly\s+|now\s+)?(write|create|implement|code|build|develop|generate|solve|find|reverse|sort|debug|fix|optimize|refactor|design|explain|summarize|list|compare|describe|walk me through|tell me about|show me|give me)\b/i,
+    /^(please\s+|kindly\s+|now\s+)?(write|create|implement|code|build|develop|generate|solve|find|reverse|sort|debug|fix|optimize|refactor|design|explain|summarize|list|compare|describe|walk me through|tell me about|show me|give me|suppose|imagine)\b/i,
   ];
 
   private static readonly INSTRUCTION_PATTERNS = [
-    /\b(please|can you|could you|help me)\s+(write|create|implement|code|generate|solve|find|reverse|sort|debug|fix|optimize|refactor|design|explain|summarize|list|compare|describe|walk me through|tell me about|show me|give me)\b/i,
-    /\b(write\s+(a\s+|an\s+|the\s+)?(program|code|function|class|method|script|query|algorithm)|solve\s+(the\s+)?(two sum|problem|puzzle)|find\s+the\s+(bug|error|second|duplicate|maximum|minimum)|reverse\s+(an?\s+|the\s+)?(array|string|linked list)|implement\s+(a\s+|an\s+|the\s+)?(binary search|stack|queue|hash map|lru cache|linked list|tree))\b/i,
+    /\b(please|can you|could you|would you|help me)\s+(write|create|implement|code|generate|solve|find|reverse|sort|debug|fix|optimize|refactor|design|explain|summarize|list|compare|describe|walk me through|tell me about|show me|give me)\b/i,
+    /(?:^|[,;]\s*|\bnow\s+)(tell me about|walk me through|describe|explain|compare)\s+(your|how|what|why|the|a|an)\b/i,
+    /\b(write\s+(a\s+|an\s+|the\s+)?(program|code|function|class|method|script|query|algorithm)|solve\s+(the\s+)?(two sum|problem|puzzle)|find\s+the\s+(bug|error|second|duplicate|maximum|minimum)|reverse\s+(an?\s+|the\s+)?(array|string|linked list)|implement\s+(a\s+|an?\s+|the\s+)?(binary search|stack|queue|hash map|lru cache|linked list|tree))\b/i,
   ];
 
   private static readonly QUESTION_WORDS = [
-    /\b(what|why|how|when|where|who|which|whose|whom)\b/i,
-    /\b(can you|could you|would you|should we|do you|did you|is it|are there|does it|have you|will this)\b/i,
+    /^(what|why|how|when|where|who|which|whose|whom)\b/i,
+    /\b(what('s| is| are| was| were| would| will| do| did| does| happens)|why (is|are|do|did|does|would|should)|how (do|did|does|can|could|would|should|many|much|long|to)|which (one|approach|data structure|database|is|are))\b/i,
+    /\b(can you|could you|would you|should we|do you|did you|is it|are there|does it|have you|will this|what would happen if)\b/i,
   ];
 
   private static readonly PERSONAL_NARRATIVE_START = [

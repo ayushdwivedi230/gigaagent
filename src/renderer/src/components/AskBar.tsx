@@ -1,5 +1,5 @@
 import { forwardRef, memo, useEffect, useRef } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import { Icon } from './Icon';
 
 interface AskBarProps {
@@ -15,6 +15,10 @@ interface AskBarProps {
   transcriptLines: number;
   profileName: string | null;
   onQuickCapture: (text: string) => void;
+  typingMode?: boolean;
+  focusShortcut?: string;
+  onEnterTypingMode?: () => void;
+  onExitTypingMode?: () => void;
 }
 
 /** Quick question input. Enter sends, Shift+Enter adds a line, Ctrl+S saves the text as a note. */
@@ -35,9 +39,18 @@ export const AskBar = memo(
       if (!q) return;
       props.onAsk(q);
       onChange('');
+      if (props.typingMode) {
+        props.onExitTypingMode?.();
+      }
     };
 
     const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        local.current?.blur();
+        if (props.typingMode) props.onExitTypingMode?.();
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as unknown as { isComposing?: boolean }).isComposing) {
         e.preventDefault();
         submit();
@@ -47,6 +60,15 @@ export const AskBar = memo(
         onChange('');
       }
     };
+
+    const onMouseDown = (e: MouseEvent<HTMLTextAreaElement>): void => {
+      if (!props.typingMode && (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
+        e.preventDefault();
+        props.onEnterTypingMode?.();
+      }
+    };
+
+    const shortcutLabel = props.focusShortcut ? props.focusShortcut.replace('CommandOrControl', 'Ctrl') : 'Ctrl+Shift+I';
 
     return (
       <section className="ask" aria-label="Ask GigaAgent">
@@ -90,13 +112,26 @@ export const AskBar = memo(
             className="ask__input"
             rows={1}
             value={value}
-            placeholder="Ask a question…"
+            placeholder={props.typingMode ? 'Type question (Enter sends & restores focus, Esc cancels)…' : 'Ask a question…'}
             aria-label="Question for GigaAgent"
-            aria-keyshortcuts="Control+K"
+            aria-keyshortcuts="Control+Shift+I Control+K"
             maxLength={4000}
+            onMouseDown={onMouseDown}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={onKeyDown}
           />
+          {props.onEnterTypingMode && props.onExitTypingMode && (
+            <button
+              type="button"
+              className={`btn btn--icon${props.typingMode ? ' btn--primary' : ''}`}
+              onClick={() => (props.typingMode ? props.onExitTypingMode?.() : props.onEnterTypingMode?.())}
+              aria-pressed={Boolean(props.typingMode)}
+              aria-label={props.typingMode ? 'Exit typing mode and return focus' : 'Enter typing mode'}
+              title={props.typingMode ? 'Return focus to previous app (Esc)' : `Focus prompt to type (${shortcutLabel} or Alt+Click)`}
+            >
+              <Icon name="keyboard" size={15} />
+            </button>
+          )}
           {isGenerating ? (
             <button type="button" className="btn btn--icon" onClick={props.onCancel} aria-label="Stop generating" title="Stop (Esc)">
               <Icon name="stop" size={15} filled />
@@ -108,7 +143,9 @@ export const AskBar = memo(
           )}
         </div>
         <p className="ask__hint" aria-hidden="true">
-          Enter to send · Shift+Enter for a new line · Ctrl+S saves the text as a note
+          {props.typingMode
+            ? 'Typing mode active · Enter sends & returns focus · Esc cancels & returns focus'
+            : `Passive (0 focus loss) · ${shortcutLabel} or Alt+Click to type · Ctrl+S saves note`}
         </p>
       </section>
     );
