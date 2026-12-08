@@ -285,11 +285,7 @@ function showWindow(): void {
 }
 
 function sendShortcut(action: ShortcutAction): void {
-  if (action === 'quick-ask' && mainWindow && !mainWindow.isDestroyed()) {
-    focusProtectionService?.enterTypingMode(mainWindow);
-  } else {
-    showWindow();
-  }
+  showWindow();
   service?.emitEvent({ type: 'shortcut', action });
 }
 
@@ -331,16 +327,7 @@ function registerShortcuts(prefs: Preferences): void {
       key: 'focusInput',
       accelerator: prefs.shortcuts.focusInput,
       label: 'Focus prompt (Typing Mode)',
-      onTrigger: () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        if (focusProtectionService?.isTypingMode()) {
-          focusProtectionService.exitTypingMode(mainWindow);
-        } else {
-          windowLifecycle?.show();
-          focusProtectionService?.enterTypingMode(mainWindow);
-          service?.emitEvent({ type: 'shortcut', action: 'quick-ask' });
-        }
-      },
+      onTrigger: () => sendShortcut('quick-ask'),
     },
     {
       key: 'captureScreen',

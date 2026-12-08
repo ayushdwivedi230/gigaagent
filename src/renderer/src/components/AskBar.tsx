@@ -62,7 +62,7 @@ export const AskBar = memo(
     };
 
     const onMouseDown = (e: MouseEvent<HTMLTextAreaElement>): void => {
-      if (!props.typingMode && (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
+      if (e.button === 0 && props.onEnterTypingMode) {
         e.preventDefault();
         props.onEnterTypingMode?.();
       }
@@ -116,6 +116,7 @@ export const AskBar = memo(
             aria-label="Question for GigaAgent"
             aria-keyshortcuts="Control+Shift+I Control+K"
             maxLength={4000}
+            readOnly={Boolean(props.onEnterTypingMode)}
             onMouseDown={onMouseDown}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={onKeyDown}
@@ -145,7 +146,7 @@ export const AskBar = memo(
         <p className="ask__hint" aria-hidden="true">
           {props.typingMode
             ? 'Typing mode active · Enter sends & returns focus · Esc cancels & returns focus'
-            : `Passive (0 focus loss) · ${shortcutLabel} or Alt+Click to type · Ctrl+S saves note`}
+            : `Click to open prompt · ${shortcutLabel} · Ctrl+S saves note`}
         </p>
       </section>
     );

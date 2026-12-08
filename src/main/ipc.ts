@@ -528,15 +528,8 @@ export function registerIpc(
     }
     return ok({ ignore, forward: forward ?? true });
   });
-  handle(IPC.windowEnterTyping, () => {
-    if (!extras.focusProtection) return err('INTERNAL', 'Focus protection service is unavailable.');
-    return ok({ active: extras.focusProtection.enterTypingMode(win) });
-  });
-  handle(IPC.windowExitTyping, () => {
-    if (!extras.focusProtection) return ok({ active: false });
-    extras.focusProtection.exitTypingMode(win);
-    return ok({ active: extras.focusProtection.isTypingMode() });
-  });
+  handle(IPC.windowEnterTyping, () => ok({ active: false }));
+  handle(IPC.windowExitTyping, () => ok({ active: false }));
   handle(IPC.focusProtectionStatus, () => {
     if (!extras.focusProtection) {
       return ok({

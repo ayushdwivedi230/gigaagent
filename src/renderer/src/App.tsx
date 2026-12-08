@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PANEL_MAX, PANEL_MIN } from '@shared/settings';
 import { resolveQuickAskRequest } from '@shared/quickAction';
@@ -105,9 +106,27 @@ export default function App() {
     };
   }, [prefs.appearance]);
 
+  const promptRef = useRef<Window | null>(null);
+  const [promptWindow, setPromptWindow] = useState<Window | null>(null);
+  useEffect(() => () => promptRef.current?.close(), []);
+
   const focusAsk = useCallback(() => {
     setCompactTab('answer');
-    requestAnimationFrame(() => askRef.current?.focus());
+    if (promptRef.current && !promptRef.current.closed) {
+      promptRef.current.focus();
+      return;
+    }
+    const child = window.open('about:blank', 'gigaagent-prompt');
+    if (!child) return;
+    child.document.title = 'Ask GigaAgent';
+    child.document.body.style.fontFamily = 'system-ui, sans-serif';
+    promptRef.current = child;
+    child.addEventListener('pagehide', () => {
+      promptRef.current = null;
+      setPromptWindow(null);
+    }, { once: true });
+    setPromptWindow(child);
+    child.focus();
   }, []);
 
   const openSettings = useCallback((s: SettingsSection = 'general') => {
@@ -348,15 +367,8 @@ export default function App() {
       transcriptLines={Math.min(12, finalLines)}
       profileName={profileName}
       onQuickCapture={onQuickCapture}
-      typingMode={a.typingMode}
       focusShortcut={prefs.shortcuts.focusInput}
-      onEnterTypingMode={() => {
-        setCompactTab('answer');
-        void a.enterTypingMode().then((ok) => {
-          if (ok) requestAnimationFrame(() => askRef.current?.focus());
-        });
-      }}
-      onExitTypingMode={() => void a.exitTypingMode()}
+      onEnterTypingMode={focusAsk}
     />
   );
   const transcript = (
@@ -424,17 +436,34 @@ export default function App() {
     <div
       className={`app app--${expanded ? 'expanded' : 'compact'}`}
       data-ready={a.ready}
-      onPointerDownCapture={(e) => {
-        if (!a.typingMode && (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
-          const target = e.target as HTMLElement | null;
-          if (target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'range'].includes((target as HTMLInputElement).type)))) {
-            void a.enterTypingMode().then((ok) => {
-              if (ok) requestAnimationFrame(() => target.focus());
-            });
-          }
-        }
-      }}
     >
+      {promptWindow && !promptWindow.closed && createPortal(
+        <form style={{display: 'grid', gap: 8, padding: 8}} onSubmit={(event) => {
+          event.preventDefault();
+          if (!draft.trim()) return;
+          onAsk(draft.trim());
+          setDraft('');
+          promptWindow.close();
+        }}>
+          <label htmlFor="focused-question">Question</label>
+          <textarea id="focused-question" autoFocus rows={4} maxLength={4000}
+            style={{font: 'inherit', resize: 'vertical'}} value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Escape') promptWindow.close();
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && draft.trim()) {
+                event.preventDefault();
+                onQuickCapture(draft.trim());
+                setDraft('');
+              }
+            }} />
+          <button type="submit" disabled={!draft.trim()}>Send question</button>
+        </form>, promptWindow.document.body)}
       <TitleBar
         ghost={a.ghost}
         onToggleGhost={toggleGhost}

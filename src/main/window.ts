@@ -193,9 +193,27 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     }
   }, 1500);
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName === 'gigaagent-prompt') {
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        parent: win, focusable: true, frame: true, transparent: false, skipTaskbar: false,
+        width: 520, height: 260, minWidth: 320, minHeight: 230, autoHideMenuBar: true,
+        title: 'Ask GigaAgent', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      } };
+    }
     if (isSafeExternalUrl(url)) void shell.openExternal(url);
     return { action: 'deny' };
+  });
+  win.webContents.on('did-create-window', (child) => {
+    child.webContents.on('will-navigate', (event) => event.preventDefault());
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const close = () => { if (!child.isDestroyed()) child.close(); };
+    win.on('hide', close);
+    win.on('minimize', close);
+    child.once('closed', () => {
+      win.removeListener('hide', close);
+      win.removeListener('minimize', close);
+    });
   });
   win.webContents.on('will-navigate', (event, url) => {
     if (!isAppUrl(url)) event.preventDefault();
