@@ -2,8 +2,33 @@ import { useEffect, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { DiagnosticsSnapshot } from '@shared/errorTypes';
 import { isValidAccelerator, TEXT_SCALE_MAX, TEXT_SCALE_MIN } from '@shared/settings';
-import { ACCENTS, ANSWER_FORMAT_LABELS, ANSWER_FORMATS, MODE_LABELS, SESSION_MODES, SPEAKING_TARGETS, THEMES } from '@shared/types';
-import type { AnswerFormat, ClientSettings, DeepPartial, InvisibilityStatus, Preferences, SessionMode, SourceKind, ThemeName, UpdateSettingsRequest } from '@shared/types';
+import {
+  ACCENTS,
+  ANSWER_FORMAT_LABELS,
+  ANSWER_FORMATS,
+  ANSWER_MODE_LABELS,
+  ANSWER_MODES,
+  MODE_LABELS,
+  RESPONSE_LENGTH_LABELS,
+  RESPONSE_LENGTHS,
+  SESSION_MODES,
+  SPEAKING_TARGETS,
+  THEMES,
+} from '@shared/types';
+import type {
+  AnswerFormat,
+  AnswerMode,
+  ClientSettings,
+  DeepPartial,
+  InvisibilityStatus,
+  Preferences,
+  ResponseLength,
+  SessionMode,
+  SourceKind,
+  ThemeName,
+  TranscriptionSensitivity,
+  UpdateSettingsRequest,
+} from '@shared/types';
 import type { AudioInputDevice } from '../audio/audioCaptureService';
 import { msSinceAudio } from '../state/levels';
 import { ConfirmDialog, Dialog } from './Dialog';
@@ -296,6 +321,34 @@ export function SettingsDialog(p: SettingsDialogProps) {
               {test.text}
             </p>
           )}
+          <Row label="Answer Mode" hint="Auto Detect selects the right domain strategy (technical, aptitude, HR, critical thinking, or screen analysis).">
+            <select
+              className="select"
+              value={prefs.ai.answerMode}
+              onChange={(e) => p.onPrefs({ ai: { answerMode: e.target.value as AnswerMode } })}
+              aria-label="Answer mode"
+            >
+              {ANSWER_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {ANSWER_MODE_LABELS[m]}
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row label="Response Length" hint="Choose concise highlights, balanced reasoning, or full detailed steps.">
+            <select
+              className="select"
+              value={prefs.ai.responseLength}
+              onChange={(e) => p.onPrefs({ ai: { responseLength: e.target.value as ResponseLength } })}
+              aria-label="Response length"
+            >
+              {RESPONSE_LENGTHS.map((l) => (
+                <option key={l} value={l}>
+                  {RESPONSE_LENGTH_LABELS[l]}
+                </option>
+              ))}
+            </select>
+          </Row>
           <Row label="Model" hint="Automatic tries the current Flash models in order and falls back if one is unavailable.">
             <select className="select" value={prefs.ai.model} onChange={(e) => p.onPrefs({ ai: { model: e.target.value } })} aria-label="Gemini model">
               <option value="">Automatic</option>
@@ -336,6 +389,38 @@ export function SettingsDialog(p: SettingsDialogProps) {
             <button type="button" className="icon-btn" onClick={p.onRefreshMics} aria-label="Refresh microphone list" title="Refresh">
               <Icon name="refresh" size={14} />
             </button>
+          </Row>
+          <Row label="Transcription sensitivity" hint="Higher sensitivity captures quiet speech; lower filters more background noise.">
+            <select
+              className="select"
+              value={prefs.audio.transcriptionSensitivity}
+              onChange={(e) => p.onPrefs({ audio: { transcriptionSensitivity: e.target.value as TranscriptionSensitivity } })}
+              disabled={p.sessionActive}
+              aria-label="Transcription sensitivity"
+            >
+              <option value="low">Low (noise filtering)</option>
+              <option value="balanced">Balanced</option>
+              <option value="high">High (quiet speech)</option>
+            </select>
+          </Row>
+          <Row label="Pause tolerance" hint="Longer pause delays keep multi-part numerical or complex questions together before answering.">
+            <select
+              className="select"
+              value={prefs.audio.pauseToleranceMs}
+              onChange={(e) => p.onPrefs({ audio: { pauseToleranceMs: Number(e.target.value) } })}
+              aria-label="Pause tolerance"
+            >
+              <option value={800}>Fast (0.8 sec)</option>
+              <option value={1400}>Balanced (1.4 sec)</option>
+              <option value={2200}>Patient (2.2 sec · math/multi-part)</option>
+            </select>
+          </Row>
+          <Row label="Wait for my answer in mock interview" hint="When enabled, holds coaching feedback until you finish speaking (or click Generate Answer).">
+            <Toggle
+              checked={prefs.audio.waitForCandidateCompletion}
+              onChange={(v) => p.onPrefs({ audio: { waitForCandidateCompletion: v } })}
+              label="Wait for candidate answer in mock interview"
+            />
           </Row>
           <h3 className="section-title">Audio diagnostics</h3>
           <dl className="facts">
@@ -434,8 +519,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
           <h3 className="section-title">Global (work from any app)</h3>
           <ShortcutField label="Quick Action overlay" hint="Opens the compact keyboard command overlay from any app." value={prefs.shortcuts.quickAction} onChange={(v) => p.onPrefs({ shortcuts: { quickAction: v } })} />
           <ShortcutField label="Show / hide GigaAgent" hint="Click, then press the keys." value={prefs.shortcuts.toggleWindow} onChange={(v) => p.onPrefs({ shortcuts: { toggleWindow: v } })} />
-          <ShortcutField label="Quick ask" hint="Enters Typing Mode with the question box focused; Enter/Esc restores prior app focus." value={prefs.shortcuts.quickAsk} onChange={(v) => p.onPrefs({ shortcuts: { quickAsk: v } })} />
-          <ShortcutField label="Focus prompt (Typing Mode)" hint="Temporarily focuses GigaAgent to type, then restores OS focus on Enter/Esc." value={prefs.shortcuts.focusInput} onChange={(v) => p.onPrefs({ shortcuts: { focusInput: v } })} />
+          <ShortcutField label="Quick ask" hint="Toggles non-activating keyboard input in AskBar (0 OS focus loss)." value={prefs.shortcuts.quickAsk} onChange={(v) => p.onPrefs({ shortcuts: { quickAsk: v } })} />
           <ShortcutField label="Capture screen context" hint="Takes a screenshot for you to review." value={prefs.shortcuts.captureScreen} onChange={(v) => p.onPrefs({ shortcuts: { captureScreen: v } })} />
           <h3 className="section-title">Inside Quick Action overlay</h3>
           <dl className="facts facts--keys">

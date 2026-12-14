@@ -57,6 +57,24 @@ export class ResponseQualityController {
       }
     }
 
+    // 4. Aptitude / Quantitative verification check (ensure a clear result or step is shown)
+    if (
+      intentMeta.intent === 'QUANTITATIVE_APTITUDE' ||
+      intentMeta.intent === 'DATA_INTERPRETATION' ||
+      (intentMeta.mathHint && intentMeta.answerModeResolved === 'aptitude')
+    ) {
+      const hasNumericOrFinal = /\b(final answer|answer:|result|=|\d)/i.test(text);
+      if (!hasNumericOrFinal) {
+        logDiag('QualityController:Failed', 'Aptitude response lacked explicit calculation or final answer');
+        return {
+          valid: false,
+          reason: 'Aptitude response lacked a clear final answer or worked calculation.',
+          retryInstruction:
+            'CRITICAL: Provide the step-by-step calculation from the given values, verify it independently, and state Final Answer prominently.',
+        };
+      }
+    }
+
     return { valid: true };
   }
 }

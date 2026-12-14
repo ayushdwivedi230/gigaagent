@@ -1,3 +1,5 @@
+import type { TranscriptionSensitivity } from '@shared/types';
+
 export interface DeepgramWord {
   word?: string;
   punctuated_word?: string;
@@ -24,6 +26,51 @@ export type DeepgramEvent =
 
 export const DEEPGRAM_LISTEN_URL =
   'wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&interim_results=true&smart_format=true&punctuate=true&diarize=true&model=nova-2&endpointing=400&utterance_end_ms=1100';
+
+export function buildDeepgramListenUrl(opts?: {
+  sensitivity?: TranscriptionSensitivity | undefined;
+  pauseToleranceMs?: number | undefined;
+}): string {
+  const sensitivity = opts?.sensitivity ?? 'balanced';
+  const pauseMs = Math.max(700, Math.min(3500, Math.round(opts?.pauseToleranceMs ?? 1400)));
+  const endpointing =
+    sensitivity === 'high'
+      ? Math.max(250, Math.min(700, Math.round(pauseMs * 0.28)))
+      : sensitivity === 'low'
+        ? Math.max(450, Math.min(1100, Math.round(pauseMs * 0.45)))
+        : Math.max(300, Math.min(900, Math.round(pauseMs * 0.35)));
+  const utteranceEndMs = Math.max(900, Math.min(3500, pauseMs));
+  return `wss://api.deepgram.com/v1/listen?encoding=linear16&sample_rate=16000&channels=1&interim_results=true&smart_format=true&punctuate=true&diarize=true&model=nova-2&endpointing=${endpointing}&utterance_end_ms=${utteranceEndMs}`;
+}
+
+export function sensitivityConfidenceFloor(sensitivity: TranscriptionSensitivity = 'balanced'): number {
+  switch (sensitivity) {
+    case 'low':
+      return 0.62;
+    case 'high':
+      return 0.28;
+    default:
+      return 0.42;
+  }
+}
+
+const NOISE_ONLY_REGEX =
+  /^(?:(?:um+|uh+|hmm+|hm+|mm+|ah+|er+|erm+|oh+|sigh|cough|noise|inaudible)[.,!?\u2026\s]*|\[.*?\]|\(.*?\)|[.,!?\u2026\s]+)$/i;
+
+export function isLikelyNoiseFragment(
+  text: string,
+  confidence: number | undefined,
+  sensitivity: TranscriptionSensitivity = 'balanced',
+): boolean {
+  const clean = text.trim();
+  if (!clean) return true;
+  if (NOISE_ONLY_REGEX.test(clean)) return true;
+  const floor = sensitivityConfidenceFloor(sensitivity);
+  if (typeof confidence === 'number' && confidence < floor) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Parses a Deepgram streaming WebSocket JSON message, extracting diarized speaker turns,

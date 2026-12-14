@@ -3,12 +3,7 @@
     {
       "target_name": "window_invisibility",
       "sources": [ "window_invisibility.cc" ],
-      "include_dirs": [
-        "<!@(node -p \"require('node-addon-api').include\")"
-      ],
-      "dependencies": [
-        "<!(node -p \"require('node-addon-api').gyp\")"
-      ],
+      "defines": [ "NAPI_VERSION=4" ],
       "cflags!": [ "-fno-exceptions" ],
       "cflags_cc!": [ "-fno-exceptions" ],
       "conditions": [
@@ -39,4 +34,3 @@
     }
   ]
 }
-

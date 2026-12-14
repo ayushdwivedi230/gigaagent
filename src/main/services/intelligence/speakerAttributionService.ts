@@ -19,9 +19,35 @@ export interface AttributedSpeakerResult {
   confidence: number;
   overlapping: boolean;
   calibrationCaptured: boolean;
+  isEchoLikely?: boolean;
 }
 
 const OVERLAP_WINDOW_MS = 1200;
+const ECHO_WINDOW_MS = 3200;
+
+function wordSet(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+function isEchoMatch(micText: string, recentSys: Array<{ words: string[]; at: number }>, now: number): boolean {
+  const mWords = wordSet(micText);
+  if (mWords.length < 3) return false;
+  for (let i = recentSys.length - 1; i >= 0; i--) {
+    const entry = recentSys[i]!;
+    if (now - entry.at > ECHO_WINDOW_MS) break;
+    const sSet = new Set(entry.words);
+    let overlap = 0;
+    for (const w of mWords) {
+      if (sSet.has(w)) overlap++;
+    }
+    if (overlap / mWords.length >= 0.7) return true;
+  }
+  return false;
+}
 
 function parseDiarizedIndex(speakerId: string): number | null {
   const m = /^(?:mic|sys):(\d+)$/.exec(speakerId);
@@ -43,6 +69,7 @@ export class SpeakerAttributionService {
   private readonly speakers = new Map<string, DetectedSpeakerInfo>();
   private lastMicSpeechAt = 0;
   private lastSysSpeechAt = 0;
+  private recentSysTexts: Array<{ words: string[]; at: number }> = [];
 
   reset(options?: { inPersonMode?: boolean; autoAssignFirstExternal?: boolean }): void {
     this.inPersonMode = options?.inPersonMode ?? false;
@@ -54,6 +81,7 @@ export class SpeakerAttributionService {
     this.speakers.clear();
     this.lastMicSpeechAt = 0;
     this.lastSysSpeechAt = 0;
+    this.recentSysTexts = [];
   }
 
   setInPersonMode(enabled: boolean): void {
@@ -163,8 +191,18 @@ export class SpeakerAttributionService {
         ? now - this.lastSysSpeechAt < OVERLAP_WINDOW_MS && this.lastSysSpeechAt > 0
         : now - this.lastMicSpeechAt < OVERLAP_WINDOW_MS && this.lastMicSpeechAt > 0;
 
-    if (audioSource === 'mic') this.lastMicSpeechAt = now;
-    else this.lastSysSpeechAt = now;
+    if (audioSource === 'mic') {
+      this.lastMicSpeechAt = now;
+    } else {
+      this.lastSysSpeechAt = now;
+      const ws = wordSet(input.text);
+      if (ws.length >= 3) {
+        this.recentSysTexts.push({ words: ws, at: now });
+        if (this.recentSysTexts.length > 12) this.recentSysTexts.shift();
+      }
+    }
+
+    const isEchoLikely = audioSource === 'mic' && isEchoMatch(input.text, this.recentSysTexts, now);
 
     let role: SpeakerRole = 'UNKNOWN';
     let confidence = 0.45;
@@ -278,6 +316,7 @@ export class SpeakerAttributionService {
       confidence,
       overlapping,
       calibrationCaptured,
+      isEchoLikely,
     };
   }
 }

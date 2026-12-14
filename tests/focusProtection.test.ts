@@ -157,49 +157,32 @@ test('FocusProtectionService starts in non-activating passive mode and preserves
   assert.ok(log.includes(`detach:${gigaHandle}`));
 });
 
-test('FocusProtectionService two-mode typing flow captures and restores OS foreground window on exit', () => {
+test('FocusProtectionService stays strictly non-activating on Windows without setFocusable(true) or focus()', () => {
   const chromeHandle = 0xabcdef01n;
   const gigaHandle = 0x99887766n;
-  const { win, state, emitter } = makeMockFocusWindow(gigaHandle);
+  const { win, state, calls, emitter } = makeMockFocusWindow(gigaHandle);
   const { backend, restoredHandles, passiveByHandle } = makeMockBackend(chromeHandle);
-  const events: boolean[] = [];
 
-  const svc = new FocusProtectionService({
-    platform: 'win32',
-    backend,
-    onTypingChange: (active) => events.push(active),
-  });
+  const svc = new FocusProtectionService({ platform: 'win32', backend });
   svc.attach(win, { keepOnTop: true });
 
-  // Enter On-Demand Typing Mode
-  assert.equal(svc.enterTypingMode(win), true);
-  assert.equal(svc.isTypingMode(), true);
-  assert.equal(state.focusable, true);
-  assert.equal(state.focused, true);
-  assert.equal(passiveByHandle.get(gigaHandle), false);
-  assert.equal(svc.getStatus().hasSavedForeground, true);
-
-  // Exit Typing Mode -> restores passive flags + restores Chrome foreground handle
-  assert.equal(svc.exitTypingMode(win), true);
   assert.equal(svc.isTypingMode(), false);
   assert.equal(state.focusable, false);
   assert.equal(state.focused, false);
   assert.equal(passiveByHandle.get(gigaHandle), true);
-  assert.deepEqual(restoredHandles, [chromeHandle]);
-  assert.deepEqual(events, [true, false]);
 
-  // If user clicks outside while in typing mode, blur disarms passive flags without overriding clicked app
-  svc.enterTypingMode(win);
-  assert.equal(svc.isTypingMode(), true);
-  emitter.emit('blur');
-  assert.equal(svc.isTypingMode(), false);
+  // Even if OS fires show, resize, move, or focus, window stays passive and non-focusable
+  emitter.emit('focus');
+  emitter.emit('show');
   assert.equal(state.focusable, false);
   assert.equal(passiveByHandle.get(gigaHandle), true);
-  // Still only 1 programmatic restore (from explicit exitTypingMode, NOT from external blur)
-  assert.equal(restoredHandles.length, 1);
+  assert.ok(!calls.includes('setFocusable:true'));
+  assert.ok(!calls.includes('focus'));
+  assert.ok(!calls.includes('show'));
+  assert.equal(restoredHandles.length, 0);
 });
 
-test('Window focus undetection invariants: Electron config, Win32/macOS/Linux constants, and Focus Input shortcut', () => {
+test('Window focus undetection invariants: Electron config, Win32/macOS/Linux constants, and non-activating source', () => {
   const windowSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/window.ts'), 'utf8');
   assert.match(windowSrc, /focusable:\s*false/);
   assert.match(windowSrc, /showInactive\(\)/);
@@ -215,5 +198,14 @@ test('Window focus undetection invariants: Electron config, Win32/macOS/Linux co
   assert.equal(GTK_LAYER_SHELL_LAYER_OVERLAY, 3);
   assert.equal(GTK_LAYER_SHELL_KEYBOARD_MODE_NONE, 0);
 
-  assert.equal(DEFAULT_PREFERENCES.shortcuts.focusInput, 'CommandOrControl+Shift+I');
+  assert.equal(DEFAULT_PREFERENCES.shortcuts.quickAsk, 'CommandOrControl+Shift+K');
+
+  // Ensure Win32FocusBackend never installs a GWLP_WNDPROC JS callback (causes 0xc0000005 in Electron)
+  // and FocusProtectionService never calls setFocusable(true) or .focus()
+  const focusSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/services/focusProtectionService.ts'), 'utf8');
+  const win32Section = focusSrc.split('// ───────────────────────── macOS AppKit')[0] ?? '';
+  assert.doesNotMatch(win32Section, /koffi\.register\s*\(/);
+  assert.doesNotMatch(win32Section, /SetWindowLongPtrW\s*\(\s*handle\s*,\s*GWLP_WNDPROC/);
+  assert.doesNotMatch(focusSrc, /setFocusable\?\.\(true\)/);
+  assert.doesNotMatch(focusSrc, /\.focus\(\)/);
 });

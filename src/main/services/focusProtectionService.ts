@@ -16,6 +16,7 @@ export const MA_NOACTIVATE = 3;
 export const SW_SHOWNOACTIVATE = 4;
 export const SWP_NOSIZE = 0x0001;
 export const SWP_NOMOVE = 0x0002;
+export const SWP_NOZORDER = 0x0004;
 export const SWP_NOACTIVATE = 0x0010;
 export const SWP_FRAMECHANGED = 0x0020;
 
@@ -96,25 +97,17 @@ function loadKoffi(): KoffiLike | null {
 
 // ───────────────────────── Windows Win32 Backend ─────────────────────────
 
-interface Win32HookEntry {
-  origWndProc: bigint;
-  callback: any;
-  passive: boolean;
-}
-
 class Win32FocusBackend implements NativeFocusBackend {
   readonly name = 'win32-user32';
   readonly available: boolean;
   readonly detail: string;
 
   private readonly koffi: KoffiLike | null;
-  private readonly hooks = new Map<bigint, Win32HookEntry>();
+  private readonly attached = new Set<bigint>();
   private user32: any;
   private kernel32: any;
-  private wndProcProto: any;
   private GetWindowLongPtrW: any;
   private SetWindowLongPtrW: any;
-  private CallWindowProcW: any;
   private ShowWindow: any;
   private SetWindowPos: any;
   private GetForegroundWindow: any;
@@ -139,7 +132,6 @@ class Win32FocusBackend implements NativeFocusBackend {
 
       this.GetWindowLongPtrW = this.user32.func(`intptr_t __stdcall ${longFn}(uintptr_t hwnd, int nIndex)`);
       this.SetWindowLongPtrW = this.user32.func(`intptr_t __stdcall ${setLongFn}(uintptr_t hwnd, int nIndex, intptr_t dwNewLong)`);
-      this.CallWindowProcW = this.user32.func('intptr_t __stdcall CallWindowProcW(intptr_t lpPrevWndFunc, uintptr_t hwnd, uint32_t msg, uintptr_t wParam, intptr_t lParam)');
       this.ShowWindow = this.user32.func('bool __stdcall ShowWindow(uintptr_t hwnd, int nCmdShow)');
       this.SetWindowPos = this.user32.func('bool __stdcall SetWindowPos(uintptr_t hwnd, intptr_t hwndInsertAfter, int x, int y, int cx, int cy, uint32_t flags)');
       this.GetForegroundWindow = this.user32.func('uintptr_t __stdcall GetForegroundWindow()');
@@ -148,10 +140,12 @@ class Win32FocusBackend implements NativeFocusBackend {
       this.GetWindowThreadProcessId = this.user32.func('uint32_t __stdcall GetWindowThreadProcessId(uintptr_t hwnd, uintptr_t lpdwProcessId)');
       this.AttachThreadInput = this.user32.func('bool __stdcall AttachThreadInput(uint32_t idAttach, uint32_t idAttachTo, bool fAttach)');
       this.GetCurrentThreadId = this.kernel32.func('uint32_t __stdcall GetCurrentThreadId()');
-      this.wndProcProto = koffi.pointer(koffi.proto('intptr_t __stdcall GigaWndProc(uintptr_t hwnd, uint32_t msg, uintptr_t wParam, intptr_t lParam)'));
 
       this.available = true;
-      this.detail = 'Win32 WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW + WS_EX_TOPMOST + GWLP_WNDPROC (WM_MOUSEACTIVATE/WM_ACTIVATE) active.';
+      // Avoid GWLP_WNDPROC JS callbacks: Chromium's UI message pump dispatches Win32 messages
+      // outside an entered V8 Isolate/HandleScope and re-entrantly, causing 0xc0000005 crashes in Koffi/N-API.
+      // WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW + SW_SHOWNOACTIVATE enforce non-activation natively in user32.dll.
+      this.detail = 'Win32 WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW + WS_EX_TOPMOST + SW_SHOWNOACTIVATE active.';
     } catch (err) {
       this.available = false;
       this.detail = `Win32 backend init failed (${err instanceof Error ? err.message : String(err)}); falling back to Electron APIs.`;
@@ -161,60 +155,20 @@ class Win32FocusBackend implements NativeFocusBackend {
   attachWindow(handle: bigint, options: { passive: boolean; keepOnTop: boolean }): boolean {
     if (!this.available || !this.koffi) return false;
     try {
-      this.applyStyles(handle, options.passive, options.keepOnTop);
-      if (!this.hooks.has(handle)) {
-        const entry: Win32HookEntry = { origWndProc: 0n, callback: null, passive: options.passive };
-        const handler = (hwndRaw: number | bigint, msg: number, wParam: number | bigint, lParam: number | bigint): bigint | number => {
-          if (entry.passive) {
-            if (msg === WM_MOUSEACTIVATE) {
-              return MA_NOACTIVATE;
-            }
-            if (msg === WM_ACTIVATE) {
-              const activeFlag = Number(BigInt(wParam) & 0xffffn);
-              if (activeFlag !== WA_INACTIVE) {
-                return 0;
-              }
-            }
-          }
-          if (entry.origWndProc !== 0n) {
-            return this.CallWindowProcW(entry.origWndProc, hwndRaw, msg, wParam, lParam);
-          }
-          return 0;
-        };
-        const cb = this.koffi.register(handler, this.wndProcProto);
-        const cbAddr = BigInt(this.koffi.address(cb));
-        const prev = BigInt(this.SetWindowLongPtrW(handle, GWLP_WNDPROC, cbAddr));
-        entry.origWndProc = prev;
-        entry.callback = cb;
-        this.hooks.set(handle, entry);
-      }
-      return true;
+      this.attached.add(handle);
+      return this.applyStyles(handle, options.passive, options.keepOnTop);
     } catch (err) {
-      logDiag('FocusProtection:Win32', 'Failed to attach Win32 focus hooks', { error: String(err) });
+      logDiag('FocusProtection:Win32', 'Failed to apply Win32 focus styles', { error: String(err) });
       return false;
     }
   }
 
   detachWindow(handle: bigint): void {
-    const entry = this.hooks.get(handle);
-    if (!entry) return;
-    this.hooks.delete(handle);
-    try {
-      if (this.available && entry.origWndProc !== 0n) {
-        this.SetWindowLongPtrW(handle, GWLP_WNDPROC, entry.origWndProc);
-      }
-    } catch { }
-    try {
-      if (entry.callback && this.koffi) {
-        this.koffi.unregister(entry.callback);
-      }
-    } catch { }
+    this.attached.delete(handle);
   }
 
   setPassive(handle: bigint, passive: boolean, keepOnTop: boolean): boolean {
     if (!this.available) return false;
-    const entry = this.hooks.get(handle);
-    if (entry) entry.passive = passive;
     return this.applyStyles(handle, passive, keepOnTop);
   }
 
@@ -230,8 +184,13 @@ class Win32FocusBackend implements NativeFocusBackend {
       if (next !== current) {
         this.SetWindowLongPtrW(handle, GWL_EXSTYLE, next);
       }
-      const insertAfter = keepOnTop ? -1 : -2; // HWND_TOPMOST : HWND_NOTOPMOST
-      this.SetWindowPos(handle, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+      const wasTopmost = (current & WS_EX_TOPMOST) !== 0;
+      if (keepOnTop || wasTopmost) {
+        const insertAfter = keepOnTop ? -1 : -2; // HWND_TOPMOST : HWND_NOTOPMOST
+        this.SetWindowPos(handle, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+      } else {
+        this.SetWindowPos(handle, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+      }
       return true;
     } catch {
       return false;
@@ -242,8 +201,12 @@ class Win32FocusBackend implements NativeFocusBackend {
     if (!this.available) return false;
     try {
       this.ShowWindow(handle, SW_SHOWNOACTIVATE);
-      const insertAfter = keepOnTop ? -1 : -2;
-      this.SetWindowPos(handle, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      // Win32 ignores HWND_TOP with SWP_NOACTIVATE when behind the foreground window,
+      // so promote to HWND_TOPMOST first and demote to HWND_NOTOPMOST only if !keepOnTop.
+      this.SetWindowPos(handle, -1, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      if (!keepOnTop) {
+        this.SetWindowPos(handle, -2, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      }
       return true;
     } catch {
       return false;
@@ -672,41 +635,36 @@ interface AttachedEntry {
 }
 
 /**
- * Coordinates cross-platform non-focus-stealing overlay behavior across Windows, macOS, and Linux,
- * plus hotkey/modifier-gated On-Demand Typing Mode with full OS foreground restoration on completion.
+ * Coordinates cross-platform non-focus-stealing overlay behavior across Windows, macOS, and Linux.
+ * Always keeps windows 100% passive (focusable: false + WS_EX_NOACTIVATE + showInactive)
+ * so keyboard input via the native WH_KEYBOARD_LL router never steals OS foreground focus.
  */
 export class FocusProtectionService {
   private readonly backend: NativeFocusBackend;
   private readonly platform: string;
-  private readonly onTypingChange: ((active: boolean) => void) | undefined;
   private readonly windows = new Map<FocusWindowLike, AttachedEntry>();
   private readonly handles = new Set<bigint>();
-  private typingMode = false;
-  private activeTypingWindow: FocusWindowLike | null = null;
-  private savedForegroundHandle: bigint | null = null;
 
   constructor(options?: {
     platform?: string;
     backend?: NativeFocusBackend;
-    onTypingChange?: (active: boolean) => void;
   }) {
     this.platform = options?.platform ?? process.platform;
     this.backend = options?.backend ?? createNativeFocusBackend(this.platform);
-    this.onTypingChange = options?.onTypingChange;
   }
 
   isTypingMode(): boolean {
-    return this.typingMode;
+    return false;
   }
 
   getStatus(): FocusProtectionStatus {
     return {
-      active: !this.typingMode,
-      typingMode: this.typingMode,
+      active: true,
+      typingMode: false,
       platform: this.platform,
       backend: this.backend.name,
       nativeHooked: this.backend.available && this.handles.size > 0,
-      hasSavedForeground: this.savedForegroundHandle !== null,
+      hasSavedForeground: false,
       detail: this.backend.detail,
     };
   }
@@ -722,16 +680,15 @@ export class FocusProtectionService {
       handle = null;
     }
 
-    const passive = !this.typingMode;
     try {
-      win.setFocusable?.(!passive);
+      win.setFocusable?.(false);
       win.setSkipTaskbar(true);
       win.setAlwaysOnTop(keepOnTop, keepOnTop ? 'screen-saver' : 'normal');
     } catch { }
 
     if (handle !== null && handle !== 0n) {
       this.handles.add(handle);
-      this.backend.attachWindow(handle, { passive, keepOnTop });
+      this.backend.attachWindow(handle, { passive: true, keepOnTop });
     }
 
     const bound: Array<{ target: any; event: string; fn: (...args: any[]) => void }> = [];
@@ -745,13 +702,7 @@ export class FocusProtectionService {
     listen(win, 'restore', () => this.reassertWindow(win));
     listen(win, 'resized', () => this.reassertWindow(win));
     listen(win, 'moved', () => this.reassertWindow(win));
-    listen(win, 'blur', () => {
-      // If user leaves Typing Mode by clicking another OS window, cleanly re-arm passive hooks
-      // without overriding where the user just clicked.
-      if (this.typingMode && this.activeTypingWindow === win) {
-        this.disarmTypingWithoutStealing();
-      }
-    });
+    listen(win, 'focus', () => this.reassertWindow(win));
 
     if (screen && typeof screen.on === 'function') {
       listen(screen, 'display-metrics-changed', () => this.reassertWindow(win));
@@ -768,11 +719,6 @@ export class FocusProtectionService {
         this.handles.delete(handle);
       }
       this.windows.delete(win);
-      if (this.activeTypingWindow === win) {
-        this.typingMode = false;
-        this.activeTypingWindow = null;
-        this.savedForegroundHandle = null;
-      }
     };
 
     win.once?.('closed', cleanup);
@@ -787,22 +733,20 @@ export class FocusProtectionService {
       win.setAlwaysOnTop(keepOnTop, keepOnTop ? 'screen-saver' : 'normal');
     } catch { }
     if (entry && entry.handle !== 0n) {
-      this.backend.setPassive(entry.handle, !this.typingMode || this.activeTypingWindow !== win, keepOnTop);
+      this.backend.setPassive(entry.handle, true, keepOnTop);
     }
   }
 
   reassertWindow(win: FocusWindowLike): void {
     const entry = this.windows.get(win);
     if (!entry || win.isDestroyed()) return;
-    const isTypingForThisWin = this.typingMode && this.activeTypingWindow === win;
-    const passive = !isTypingForThisWin;
     try {
-      win.setFocusable?.(!passive);
+      win.setFocusable?.(false);
       win.setSkipTaskbar(true);
       win.setAlwaysOnTop(entry.keepOnTop, entry.keepOnTop ? 'screen-saver' : 'normal');
     } catch { }
     if (entry.handle !== 0n) {
-      this.backend.setPassive(entry.handle, passive, entry.keepOnTop);
+      this.backend.setPassive(entry.handle, true, entry.keepOnTop);
     }
   }
 
@@ -810,128 +754,18 @@ export class FocusProtectionService {
     if (win.isDestroyed()) return;
     const entry = this.windows.get(win);
     const keepOnTop = entry?.keepOnTop ?? true;
-    const passive = !(this.typingMode && this.activeTypingWindow === win);
 
     try {
-      win.setFocusable?.(!passive);
+      win.setFocusable?.(false);
       win.setSkipTaskbar(true);
       win.setAlwaysOnTop(keepOnTop, keepOnTop ? 'screen-saver' : 'normal');
       if (typeof win.showInactive === 'function') win.showInactive();
-      else win.show();
     } catch { }
 
     if (entry && entry.handle !== 0n) {
-      this.backend.setPassive(entry.handle, passive, keepOnTop);
-      if (passive) {
-        this.backend.showNoActivate(entry.handle, keepOnTop);
-      }
+      this.backend.setPassive(entry.handle, true, keepOnTop);
+      this.backend.showNoActivate(entry.handle, keepOnTop);
     }
-  }
-
-  /**
-   * Enters On-Demand Typing Mode:
-   * 1. Saves current OS foreground window handle.
-   * 2. Temporarily permits focus on target GigaAgent window.
-   * 3. Brings GigaAgent to keyboard focus so user can type into input fields.
-   */
-  enterTypingMode(win: FocusWindowLike): boolean {
-    if (win.isDestroyed()) return false;
-    const entry = this.windows.get(win);
-    const keepOnTop = entry?.keepOnTop ?? true;
-
-    if (!this.typingMode) {
-      this.savedForegroundHandle = this.backend.captureForegroundWindow(this.handles);
-    }
-
-    this.typingMode = true;
-    this.activeTypingWindow = win;
-
-    if (entry && entry.handle !== 0n) {
-      this.backend.setPassive(entry.handle, false, keepOnTop);
-    }
-    try {
-      win.setFocusable?.(true);
-      win.setSkipTaskbar(true);
-      win.setAlwaysOnTop(keepOnTop, keepOnTop ? 'screen-saver' : 'normal');
-      if (win.isMinimized()) win.show();
-      else win.show();
-      win.focus();
-    } catch { }
-
-    logDiag('FocusProtection', 'Entered on-demand typing mode', {
-      savedForeground: this.savedForegroundHandle ? `0x${this.savedForegroundHandle.toString(16)}` : null,
-      platform: this.platform,
-    });
-    this.onTypingChange?.(true);
-    return true;
-  }
-
-  /**
-   * Exits On-Demand Typing Mode and programmatically restores OS foreground focus
-   * back to the previously active application window.
-   */
-  exitTypingMode(win?: FocusWindowLike | null): boolean {
-    const targetWin = win ?? this.activeTypingWindow;
-    const saved = this.savedForegroundHandle;
-
-    this.typingMode = false;
-    this.activeTypingWindow = null;
-    this.savedForegroundHandle = null;
-
-    if (targetWin && !targetWin.isDestroyed()) {
-      const entry = this.windows.get(targetWin);
-      const keepOnTop = entry?.keepOnTop ?? true;
-      try {
-        targetWin.blur?.();
-        targetWin.setFocusable?.(false);
-        targetWin.setSkipTaskbar(true);
-        targetWin.setAlwaysOnTop(keepOnTop, keepOnTop ? 'screen-saver' : 'normal');
-      } catch { }
-      if (entry && entry.handle !== 0n) {
-        this.backend.setPassive(entry.handle, true, keepOnTop);
-      }
-    }
-
-    const restored = saved !== null && saved !== 0n ? this.backend.restoreForegroundWindow(saved) : false;
-
-    if (targetWin && !targetWin.isDestroyed()) {
-      const entry = this.windows.get(targetWin);
-      const keepOnTop = entry?.keepOnTop ?? true;
-      if (entry && entry.handle !== 0n) {
-        this.backend.showNoActivate(entry.handle, keepOnTop);
-      } else {
-        try {
-          if (typeof targetWin.showInactive === 'function') targetWin.showInactive();
-        } catch { }
-      }
-    }
-
-    logDiag('FocusProtection', 'Exited typing mode and restored passive overlay', {
-      restoredForeground: restored,
-      savedForeground: saved ? `0x${saved.toString(16)}` : null,
-    });
-    this.onTypingChange?.(false);
-    return true;
-  }
-
-  private disarmTypingWithoutStealing(): void {
-    const win = this.activeTypingWindow;
-    this.typingMode = false;
-    this.activeTypingWindow = null;
-    this.savedForegroundHandle = null;
-    if (win && !win.isDestroyed()) {
-      const entry = this.windows.get(win);
-      const keepOnTop = entry?.keepOnTop ?? true;
-      try {
-        win.setFocusable?.(false);
-        win.setSkipTaskbar(true);
-        win.setAlwaysOnTop(keepOnTop, keepOnTop ? 'screen-saver' : 'normal');
-      } catch { }
-      if (entry && entry.handle !== 0n) {
-        this.backend.setPassive(entry.handle, true, keepOnTop);
-      }
-    }
-    this.onTypingChange?.(false);
   }
 
   destroy(): void {
@@ -940,9 +774,6 @@ export class FocusProtectionService {
     }
     this.windows.clear();
     this.handles.clear();
-    this.typingMode = false;
-    this.activeTypingWindow = null;
-    this.savedForegroundHandle = null;
   }
 }
 

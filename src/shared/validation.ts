@@ -1,4 +1,17 @@
-import { ANSWER_ACTIONS, ANSWER_FORMATS, err, LIBRARY_KINDS, MODE_TOOL_IDS, ok, SESSION_MODES, SOURCE_KINDS, SPEAKER_ROLES, SPEAKING_TARGETS } from './types';
+import {
+  ANSWER_ACTIONS,
+  ANSWER_FORMATS,
+  ANSWER_MODES,
+  err,
+  LIBRARY_KINDS,
+  MODE_TOOL_IDS,
+  ok,
+  RESPONSE_LENGTHS,
+  SESSION_MODES,
+  SOURCE_KINDS,
+  SPEAKER_ROLES,
+  SPEAKING_TARGETS,
+} from './types';
 import type {
   AskOptions,
   ExportSessionRequest,
@@ -82,6 +95,8 @@ export function parseAskOptions(input: unknown): AskOptions {
   if (typeof input.context === 'string') out.context = input.context.slice(-MAX_CONTEXT_LENGTH);
   if (typeof input.formatType === 'string') out.formatType = input.formatType.slice(0, 40);
   if (inList(input.answerFormat, ANSWER_FORMATS)) out.answerFormat = input.answerFormat;
+  if (inList(input.answerMode, ANSWER_MODES)) out.answerMode = input.answerMode;
+  if (inList(input.responseLength, RESPONSE_LENGTHS)) out.responseLength = input.responseLength;
   if ((SPEAKING_TARGETS as readonly unknown[]).includes(input.speakingTargetSec)) out.speakingTargetSec = input.speakingTargetSec as number;
   if (inList(input.action, ANSWER_ACTIONS)) out.action = input.action;
   if (typeof input.previousAnswer === 'string') out.previousAnswer = input.previousAnswer.slice(0, MAX_CONTEXT_LENGTH);

@@ -4,6 +4,8 @@ import { DEFAULT_PREFERENCES } from '@shared/settings';
 import type {
   AnswerAction,
   AnswerFormat,
+  AnswerMode,
+  AnswerPipelineStage,
   AskOptions,
   ClientSettings,
   DeepPartial,
@@ -16,6 +18,7 @@ import type {
   Preferences,
   QuickActionCommand,
   QuickActionFeedback,
+  ResponseLength,
   Result,
   SaveLibraryItemRequest,
   ScreenshotData,
@@ -64,6 +67,12 @@ export interface StreamingAnswer {
   startedAt: number;
 }
 
+export interface PipelineStatus {
+  stage: AnswerPipelineStage;
+  category?: string;
+  question?: string;
+}
+
 export interface AssistantState {
   ready: boolean;
   snapshot: SessionSnapshot;
@@ -73,6 +82,7 @@ export interface AssistantState {
   answers: SuggestionItem[];
   activeAnswer: SuggestionItem | null;
   streaming: StreamingAnswer | null;
+  pipelineStatus: PipelineStatus | null;
   isGenerating: boolean;
   viewing: SessionDetail | null;
   notice: Notice | null;
@@ -87,9 +97,6 @@ export interface AssistantState {
   library: LibraryItem[];
   shortcut: { action: ShortcutAction; at: number } | null;
   quickActionCommand: { command: QuickActionCommand; at: number } | null;
-  typingMode: boolean;
-  enterTypingMode: () => Promise<boolean>;
-  exitTypingMode: () => Promise<boolean>;
   reportQuickActionFeedback: (feedback: QuickActionFeedback | null) => void;
   speakerIntelligence: SpeakerIntelligenceSnapshot | null;
   setSpeakerRole: (speakerId: string, role: SpeakerRole) => Promise<void>;
@@ -118,7 +125,14 @@ export interface AssistantState {
   setWindowMode: (mode: WindowMode) => Promise<void>;
   testGemini: () => Promise<SuggestionItem | undefined>;
   ask: (question: string, options?: AskOptions) => Promise<SuggestionItem | undefined>;
-  reviseAnswer: (answer: SuggestionItem, action: AnswerAction, format?: AnswerFormat) => Promise<void>;
+  generatePendingAnswer: (explicitQuestion?: string) => Promise<SuggestionItem | undefined>;
+  clearConversationContext: () => Promise<void>;
+  reviseAnswer: (
+    answer: SuggestionItem,
+    action: AnswerAction,
+    format?: AnswerFormat,
+    overrides?: { answerMode?: AnswerMode; responseLength?: ResponseLength },
+  ) => Promise<void>;
   runTool: (tool: ModeToolId, input?: string) => Promise<void>;
   cancel: () => void;
   refreshMicDevices: () => Promise<void>;
@@ -152,6 +166,7 @@ export function useAssistant(): AssistantState {
   const [answers, setAnswers] = useState<SuggestionItem[]>([]);
   const [activeAnswer, setActiveAnswer] = useState<SuggestionItem | null>(null);
   const [streaming, setStreaming] = useState<StreamingAnswer | null>(null);
+  const [pipelineStatus, setPipelineStatus] = useState<PipelineStatus | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [viewing, setViewing] = useState<SessionDetail | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -164,7 +179,6 @@ export function useAssistant(): AssistantState {
   const [library, setLibrary] = useState<LibraryItem[]>([]);
   const [shortcut, setShortcut] = useState<{ action: ShortcutAction; at: number } | null>(null);
   const [quickActionCommand, setQuickActionCommand] = useState<{ command: QuickActionCommand; at: number } | null>(null);
-  const [typingMode, setTypingMode] = useState(false);
   const [speakerIntelligence, setSpeakerIntelligence] = useState<SpeakerIntelligenceSnapshot | null>(null);
 
   const [screenSources, setScreenSources] = useState<DesktopSourceInfo[]>([]);
@@ -325,8 +339,12 @@ export function useAssistant(): AssistantState {
         case 'speaker-intelligence':
           setSpeakerIntelligence(event.snapshot);
           break;
-        case 'typing-mode':
-          setTypingMode(event.active);
+        case 'pipeline':
+          setPipelineStatus({
+            stage: event.stage,
+            ...(event.category ? { category: event.category } : {}),
+            ...(event.question ? { question: event.question } : {}),
+          });
           break;
         case 'error':
           notify('error', event.error.message);
@@ -346,21 +364,6 @@ export function useAssistant(): AssistantState {
       unsubscribe();
     };
   }, [call, notify, refreshHistory, refreshLibrary, refreshMicDevices, stopCapture]);
-
-  const enterTypingMode = useCallback(async () => {
-    if (!api?.window?.enterTypingMode) return false;
-    const res = await api.window.enterTypingMode();
-    if (res.ok) setTypingMode(res.value.active);
-    return res.ok && res.value.active;
-  }, []);
-
-  const exitTypingMode = useCallback(async () => {
-    if (!api?.window?.exitTypingMode) return false;
-    const res = await api.window.exitTypingMode();
-    if (res.ok) setTypingMode(res.value.active);
-    else setTypingMode(false);
-    return true;
-  }, []);
 
   const saveSettings = useCallback(
     async (updates: UpdateSettingsRequest) => {
@@ -580,6 +583,7 @@ export function useAssistant(): AssistantState {
         if (item) {
           setAnswers((prev) => (prev.some((p) => p.id === item.id) ? prev : [item, ...prev].slice(0, MAX_ANSWERS)));
           setActiveAnswer(item);
+          setPipelineStatus({ stage: 'ready', category: item.category, question: item.question });
           setAnnouncement(`Answer ready: ${item.title}`);
         }
         return item;
@@ -607,15 +611,56 @@ export function useAssistant(): AssistantState {
     (question: string, options: AskOptions = {}) =>
       generate(question, (requestId) => {
         const context = options.context ?? transcriptContext();
-        return api!.ai.ask(question, { mode: modeRef.current, ...options, ...(context ? { context } : {}), requestId });
+        return api!.ai.ask(question, {
+          mode: modeRef.current,
+          answerMode: prefsRef.current.ai.answerMode,
+          responseLength: prefsRef.current.ai.responseLength,
+          ...options,
+          ...(context ? { context } : {}),
+          requestId,
+        });
       }),
     [generate, transcriptContext],
   );
 
+  const generatePendingAnswer = useCallback(
+    (explicitQuestion?: string) => {
+      const label = explicitQuestion?.trim() || speakerIntelligence?.recognizedQuestion || 'Pending question';
+      return generate(label, (requestId) =>
+        api!.ai.generatePending(explicitQuestion, {
+          mode: modeRef.current,
+          answerMode: prefsRef.current.ai.answerMode,
+          responseLength: prefsRef.current.ai.responseLength,
+          requestId,
+        }),
+      );
+    },
+    [generate, speakerIntelligence?.recognizedQuestion],
+  );
+
+  const clearConversationContext = useCallback(async () => {
+    if (!api) return;
+    await call(api.ai.clearContext());
+    setActiveScreenshot(null);
+    setPendingScreenshot(null);
+    setPipelineStatus(null);
+    setAnnouncement('Conversation and screen context cleared');
+  }, [call]);
+
   const reviseAnswer = useCallback(
-    async (answer: SuggestionItem, action: AnswerAction, format?: AnswerFormat) => {
+    async (
+      answer: SuggestionItem,
+      action: AnswerAction,
+      format?: AnswerFormat,
+      overrides?: { answerMode?: AnswerMode; responseLength?: ResponseLength },
+    ) => {
       const question = answer.question || answer.title;
-      const options: AskOptions = { action, answerFormat: format ?? answer.answerFormat ?? prefsRef.current.ai.answerFormat };
+      const options: AskOptions = {
+        action,
+        answerFormat: format ?? answer.answerFormat ?? prefsRef.current.ai.answerFormat,
+        answerMode: overrides?.answerMode ?? prefsRef.current.ai.answerMode,
+        responseLength: overrides?.responseLength ?? answer.responseLength ?? prefsRef.current.ai.responseLength,
+      };
       if (action !== 'regenerate') options.previousAnswer = answer.content;
       if (answer.speakingTargetSec) options.speakingTargetSec = answer.speakingTargetSec;
       await ask(question, options);
@@ -731,7 +776,15 @@ export function useAssistant(): AssistantState {
 
   const analyzeScreen = useCallback(
     async (question: string) => {
-      return generate(question, (requestId) => api!.screen.analyze({ question, mode: modeRef.current, requestId }));
+      return generate(question, (requestId) =>
+        api!.screen.analyze({
+          question,
+          mode: modeRef.current,
+          answerMode: prefsRef.current.ai.answerMode,
+          responseLength: prefsRef.current.ai.responseLength,
+          requestId,
+        }),
+      );
     },
     [generate],
   );
@@ -800,6 +853,7 @@ export function useAssistant(): AssistantState {
     answers,
     activeAnswer,
     streaming,
+    pipelineStatus,
     isGenerating: pendingCount > 0 && streaming !== null,
     viewing,
     notice,
@@ -813,9 +867,6 @@ export function useAssistant(): AssistantState {
     library,
     shortcut,
     quickActionCommand,
-    typingMode,
-    enterTypingMode,
-    exitTypingMode,
     reportQuickActionFeedback,
     speakerIntelligence,
     setSpeakerRole,
@@ -843,6 +894,8 @@ export function useAssistant(): AssistantState {
     setWindowMode,
     testGemini,
     ask,
+    generatePendingAnswer,
+    clearConversationContext,
     reviseAnswer,
     runTool,
     cancel,

@@ -19,10 +19,8 @@ export interface ManagedWindowLike extends Partial<Pick<FocusWindowLike, 'setFoc
 }
 
 export interface FocusProtectionAdapter {
-  isTypingMode(): boolean;
   showInactive(win: ManagedWindowLike): void;
   setKeepOnTop(win: ManagedWindowLike, keepOnTop: boolean): void;
-  exitTypingMode(win?: ManagedWindowLike | null): boolean;
 }
 
 export interface WindowLifecycleDeps {
@@ -63,25 +61,17 @@ export class WindowLifecycleController {
     win.setSkipTaskbar(true);
     this.syncAlwaysOnTop(win);
 
-    if (this.deps.focusProtection?.isTypingMode()) {
-      win.show();
-      win.focus();
-    } else if (this.deps.focusProtection) {
+    if (this.deps.focusProtection) {
       this.deps.focusProtection.showInactive(win);
     } else if (typeof win.showInactive === 'function') {
       win.setFocusable?.(false);
       win.showInactive();
-    } else {
-      win.show();
     }
   }
 
   hide(): void {
     const win = this.deps.getMainWindow();
     if (!win || win.isDestroyed()) return;
-    if (this.deps.focusProtection?.isTypingMode()) {
-      this.deps.focusProtection.exitTypingMode(win);
-    }
     win.setSkipTaskbar(true);
     win.hide();
   }
@@ -89,9 +79,6 @@ export class WindowLifecycleController {
   minimize(): void {
     const win = this.deps.getMainWindow();
     if (!win || win.isDestroyed()) return;
-    if (this.deps.focusProtection?.isTypingMode()) {
-      this.deps.focusProtection.exitTypingMode(win);
-    }
     win.setSkipTaskbar(true);
     win.minimize();
   }
@@ -103,16 +90,11 @@ export class WindowLifecycleController {
     win.setSkipTaskbar(true);
     this.syncAlwaysOnTop(win);
 
-    if (this.deps.focusProtection?.isTypingMode()) {
-      win.show();
-      win.focus();
-    } else if (this.deps.focusProtection) {
+    if (this.deps.focusProtection) {
       this.deps.focusProtection.showInactive(win);
     } else if (typeof win.showInactive === 'function') {
       win.setFocusable?.(false);
       win.showInactive();
-    } else {
-      win.show();
     }
   }
 
@@ -132,9 +114,6 @@ export class WindowLifecycleController {
   exitApplication(): void {
     if (this.quitting) return;
     this.quitting = true;
-    if (this.deps.focusProtection?.isTypingMode()) {
-      this.deps.focusProtection.exitTypingMode(this.deps.getMainWindow());
-    }
     const qa = this.deps.getQuickActionWindow?.();
     if (qa && !qa.isDestroyed()) {
       try {
@@ -145,7 +124,7 @@ export class WindowLifecycleController {
   }
 
   private syncAlwaysOnTop(win: ManagedWindowLike): void {
-    const shouldFloat = this.deps.getWindowMode() === 'compact' && this.deps.getAlwaysOnTopPref();
+    const shouldFloat = this.deps.getAlwaysOnTopPref();
     if (this.deps.focusProtection) {
       this.deps.focusProtection.setKeepOnTop(win, shouldFloat);
     } else {

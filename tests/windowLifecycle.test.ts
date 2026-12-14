@@ -126,8 +126,13 @@ test('skipTaskbar, alwaysOnTop (screen-saver), and non-focus-stealing showInacti
   assert.equal(main.state.focused, false);
   assert.equal(main.state.skipTaskbar, true);
 
-  // Expanded mode disables alwaysOnTop while still keeping skipTaskbar true
+  // Expanded mode still honors alwaysOnTopPref and keeps skipTaskbar true
   mode = 'expanded';
+  lc.show();
+  assert.equal(main.state.alwaysOnTop, true);
+  assert.equal(main.state.skipTaskbar, true);
+
+  alwaysOnTopPref = false;
   lc.show();
   assert.equal(main.state.alwaysOnTop, false);
   assert.equal(main.state.skipTaskbar, true);

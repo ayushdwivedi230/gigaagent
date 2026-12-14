@@ -1,4 +1,4 @@
-import type { Result, SessionMode, SuggestionItem } from '@shared/types';
+import type { AnswerFormat, ResponseLength, Result, SessionMode, SuggestionItem } from '@shared/types';
 import { IntentClassifier } from './intentClassifier';
 import { QuestionDetector } from './questionDetector';
 import { ConversationContextManager } from './conversationContextManager';
@@ -33,7 +33,13 @@ export interface ResponseOrchestratorOptions {
   describeError?: (error: unknown) => { message: string; cancelled: boolean };
 }
 
-const MAX_TOKENS: Record<string, number> = { quick: 512, natural: 1536, structured: 2048, 'deep-dive': 4096 };
+const MAX_TOKENS: Record<string, number> = { quick: 512, balanced: 1536, natural: 1536, structured: 2048, detailed: 3584, 'deep-dive': 4096 };
+
+function resolveEffectiveAnswerFormat(format?: AnswerFormat, length?: ResponseLength): AnswerFormat | undefined {
+  if (length === 'quick') return 'quick';
+  if (length === 'detailed' && format !== 'quick') return format === 'deep-dive' ? 'deep-dive' : format ?? 'deep-dive';
+  return format;
+}
 
 export class ResponseOrchestrator {
   readonly classifier = new IntentClassifier();
@@ -121,10 +127,19 @@ export class ResponseOrchestrator {
       return { ok: true, value: null };
     }
 
-    // Step 3: Classify intent with context awareness
-    const activeTopic = this.contextManager.getActiveTopic();
-    const activeLang = this.contextManager.getPrimaryLanguage();
-    const intentMeta = this.classifier.classify(text, activeTopic, activeLang);
+      // Step 3: Classify intent with context awareness & multidisciplinary scoring
+      const activeTopic = this.contextManager.getActiveTopic();
+      const activeLang = this.contextManager.getPrimaryLanguage();
+      const hasScreen = Boolean(request.screenshotBase64);
+      const intentMeta = this.classifier.classify(text, activeTopic, activeLang, {
+        answerMode: request.answerMode,
+        hasScreenContext: hasScreen,
+      });
+
+      request.onPipelineStage?.('analysing_question', {
+        category: intentMeta.primaryCategory,
+        question: text,
+      });
 
     // If passive statement not needing an answer and not manual, skip AI generation
     if (!request.isManual && !intentMeta.needsAnswer) {
@@ -154,10 +169,22 @@ export class ResponseOrchestrator {
     const isRevision = Boolean(request.action && request.action !== 'regenerate' && request.previousAnswer);
 
     try {
-      // Step 6: Context retrieval
+      // Step 6: Context retrieval & verification stage
       const priorContext = request.context || this.contextManager.getContextForPrompt(intentMeta);
-      const hasScreen = Boolean(request.screenshotBase64);
       const streaming = Boolean(request.onDelta);
+
+      if (intentMeta.mathHint || intentMeta.answerModeResolved === 'aptitude') {
+        request.onPipelineStage?.('verifying_calculation', {
+          category: intentMeta.primaryCategory,
+          question: text,
+        });
+      }
+      request.onPipelineStage?.('generating', {
+        category: intentMeta.primaryCategory,
+        question: text,
+      });
+
+      const effectiveFormat = resolveEffectiveAnswerFormat(request.answerFormat, request.responseLength);
 
       // Step 7: Construct tailored prompt
       const prompt = this.promptBuilder.buildPrompt({
@@ -165,10 +192,13 @@ export class ResponseOrchestrator {
         profile,
         priorContext,
         hasScreenContext: hasScreen,
-        answerFormat: request.answerFormat,
+        answerFormat: effectiveFormat,
+        answerMode: request.answerMode,
+        responseLength: request.responseLength,
         speakingTargetSec: request.speakingTargetSec,
         action: request.action,
         previousAnswer: request.previousAnswer,
+        candidateResponse: request.candidateResponse,
         customInstructions: request.customInstructions,
         preparationProfile: request.preparationProfile,
         output: streaming ? 'markdown' : 'json',
@@ -176,6 +206,7 @@ export class ResponseOrchestrator {
 
       logDiag('Orchestrator:PromptBuilt', 'Constructed tailored prompt', {
         intent: intentMeta.intent,
+        category: intentMeta.primaryCategory,
         mode,
         hasPriorContext: Boolean(priorContext),
         hasScreen,
@@ -183,11 +214,12 @@ export class ResponseOrchestrator {
         promptChars: prompt.length,
       });
 
+      const tokenKey = request.responseLength ?? effectiveFormat ?? 'structured';
       const requesterOptions: RequesterOptions = {
         signal: controller.signal,
         json: !streaming,
         preferredModel: request.preferredModel,
-        maxOutputTokens: MAX_TOKENS[request.answerFormat ?? 'structured'] ?? 2048,
+        maxOutputTokens: MAX_TOKENS[tokenKey] ?? 2048,
         onDelta: streaming ? (acc) => request.onDelta?.(streamingBody(acc)) : undefined,
       };
 
@@ -243,14 +275,23 @@ export class ResponseOrchestrator {
         modelUsed,
         hasVisualContext: hasScreen,
         intent: intentMeta.intent,
+        category: intentMeta.primaryCategory,
+        categories: intentMeta.categories,
+        answerMode: request.answerMode && request.answerMode !== 'auto' ? request.answerMode : intentMeta.answerModeResolved,
+        responseLength: request.responseLength,
+        mathVerified: Boolean(intentMeta.mathHint),
         followUpSuggestions: followUps,
       };
       if (intentMeta.programmingLanguage) suggestionItem.programmingLanguage = intentMeta.programmingLanguage;
-      if (request.answerFormat) suggestionItem.answerFormat = request.answerFormat;
+      if (effectiveFormat) suggestionItem.answerFormat = effectiveFormat;
       if (request.speakingTargetSec) suggestionItem.speakingTargetSec = request.speakingTargetSec;
       if (request.action) suggestionItem.action = request.action;
       if (request.requestId) suggestionItem.requestId = request.requestId;
 
+      request.onPipelineStage?.('ready', {
+        category: intentMeta.primaryCategory,
+        question: text,
+      });
       this.onEmitSuggestion(suggestionItem);
       return { ok: true, value: suggestionItem };
     } catch (err) {
@@ -295,13 +336,59 @@ export class ResponseOrchestrator {
         return 'Action Items & Next Steps';
       case 'DECISION_EXTRACTION':
         return 'Key Decisions';
+      case 'QUANTITATIVE_APTITUDE':
+        return 'Aptitude Solution';
+      case 'LOGICAL_REASONING':
+        return 'Logical Analysis';
+      case 'VERBAL_ABILITY':
+        return 'Verbal Solution';
+      case 'DATA_INTERPRETATION':
+        return 'Data Interpretation';
+      case 'PUZZLE_ANALYTICAL':
+        return 'Analytical Puzzle';
+      case 'SITUATIONAL_JUDGEMENT':
+        return 'Situational Response';
+      case 'MANAGERIAL_QUESTION':
+        return 'Managerial Strategy';
+      case 'GENERAL_KNOWLEDGE':
+        return 'Knowledge Brief';
+      case 'CRITICAL_THINKING':
+        return 'Decision Analysis';
+      case 'MIXED_DOMAIN':
+        return 'Multidisciplinary Solution';
       default:
-        return 'Technical Explanation';
+        return 'Answer Overview';
     }
   }
 
   private generateFollowUpSuggestions(intent: string, lang?: string): string[] {
     switch (intent) {
+      case 'QUANTITATIVE_APTITUDE':
+      case 'DATA_INTERPRETATION':
+      case 'PUZZLE_ANALYTICAL':
+        return [
+          'Show a faster exam shortcut for this problem',
+          'Double-check the calculation with an alternative method',
+        ];
+      case 'LOGICAL_REASONING':
+      case 'VERBAL_ABILITY':
+        return [
+          'Explain why the remaining options are incorrect',
+          'Give a similar practice variation',
+        ];
+      case 'HR_INTERVIEW':
+      case 'SITUATIONAL_JUDGEMENT':
+      case 'MANAGERIAL_QUESTION':
+        return [
+          'Make the tone even more conversational and concise',
+          'What follow-up question might the interviewer ask next?',
+        ];
+      case 'CRITICAL_THINKING':
+      case 'MIXED_DOMAIN':
+        return [
+          'What assumptions carry the highest risk here?',
+          'Compare the strongest alternative trade-offs briefly',
+        ];
       case 'CODE_GENERATION':
       case 'DSA_PROBLEM':
         return [

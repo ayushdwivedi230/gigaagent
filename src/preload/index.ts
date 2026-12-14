@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import { IPC } from '@shared/ipc';
 import type { MeetingAssistantApi } from '@shared/ipc';
-import type { SessionEvent } from '@shared/types';
+import type { InputRouterKeyEvent, SessionEvent } from '@shared/types';
 
 // Expose a narrow, typed API. The renderer never sees ipcRenderer, Node, or any secret.
 const api: MeetingAssistantApi = {
@@ -37,6 +37,8 @@ const api: MeetingAssistantApi = {
   },
   ai: {
     ask: (question, options) => ipcRenderer.invoke(IPC.aiAsk, { question, options }),
+    generatePending: (question, options) => ipcRenderer.invoke(IPC.aiGeneratePending, { question, options }),
+    clearContext: () => ipcRenderer.invoke(IPC.aiClearContext),
     cancel: (requestId) => ipcRenderer.invoke(IPC.aiCancel, requestId),
     runTool: (request) => ipcRenderer.invoke(IPC.aiRunTool, request),
   },
@@ -76,13 +78,33 @@ const api: MeetingAssistantApi = {
     exit: () => { void ipcRenderer.invoke(IPC.windowExit); },
     setMode: (mode) => ipcRenderer.invoke(IPC.windowSetMode, mode),
     setAlwaysOnTop: (value) => ipcRenderer.invoke(IPC.windowSetAlwaysOnTop, value),
+    getBounds: () => ipcRenderer.invoke(IPC.windowGetBounds),
+    setBounds: (bounds) => {
+      ipcRenderer.send(IPC.windowSetBounds, bounds);
+    },
     setIgnoreMouseEvents: (ignore, options) =>
       ipcRenderer.invoke(IPC.windowSetIgnoreMouseEvents, { ignore, forward: options?.forward ?? true }),
-    enterTypingMode: () => ipcRenderer.invoke(IPC.windowEnterTyping),
-    exitTypingMode: () => ipcRenderer.invoke(IPC.windowExitTyping),
     getFocusProtectionStatus: () => ipcRenderer.invoke(IPC.focusProtectionStatus),
     showDecoyCursor: (point) => ipcRenderer.invoke(IPC.decoyCursorShow, point),
     hideDecoyCursor: () => ipcRenderer.invoke(IPC.decoyCursorHide),
+  },
+  inputRouter: {
+    setEnabled: (enabled) => ipcRenderer.invoke(IPC.inputRouterSetEnabled, enabled),
+    copyText: (text) => ipcRenderer.invoke(IPC.inputRouterCopyText, text),
+    onStateChanged: (cb) => {
+      const handler = (_event: IpcRendererEvent, payload: { enabled: boolean }): void => cb(payload);
+      ipcRenderer.on(IPC.inputRouterStateChanged, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC.inputRouterStateChanged, handler);
+      };
+    },
+    onKeyEvent: (cb) => {
+      const handler = (_event: IpcRendererEvent, payload: InputRouterKeyEvent): void => cb(payload);
+      ipcRenderer.on(IPC.inputRouterKeyEvent, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC.inputRouterKeyEvent, handler);
+      };
+    },
   },
   invisibility: {
     getStatus: () => ipcRenderer.invoke(IPC.invisibilityGet),

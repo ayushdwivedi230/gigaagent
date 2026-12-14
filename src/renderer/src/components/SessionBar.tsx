@@ -18,15 +18,29 @@ interface SessionBarProps {
   mode: SessionMode;
   source: SourceKind;
   micLabel: string | null;
+  capturingScreen?: boolean;
   onMode: (mode: SessionMode) => void;
   onSource: (source: SourceKind) => void;
   onStart: () => void;
   onStop: () => void;
   onPause: (paused: boolean) => void;
+  onCaptureScreen: () => void;
 }
 
 /** Session control + the always-visible recording indicator (text + icon, never colour alone). */
-export const SessionBar = memo(function SessionBar({ snapshot, mode, source, micLabel, onMode, onSource, onStart, onStop, onPause }: SessionBarProps) {
+export const SessionBar = memo(function SessionBar({
+  snapshot,
+  mode,
+  source,
+  micLabel,
+  capturingScreen,
+  onMode,
+  onSource,
+  onStart,
+  onStop,
+  onPause,
+  onCaptureScreen,
+}: SessionBarProps) {
   const { status, activeSession, paused } = snapshot;
   const elapsedMs = useElapsed(activeSession?.startedAt ?? null);
   const live = status === 'active' && activeSession;
@@ -53,12 +67,22 @@ export const SessionBar = memo(function SessionBar({ snapshot, mode, source, mic
           <button
             type="button"
             className="btn btn--sm"
+            onClick={onCaptureScreen}
+            disabled={capturingScreen}
+            title="Capture screen to preview and analyze (Ctrl+Shift+J)"
+          >
+            {capturingScreen ? <span className="spinner" aria-hidden="true" /> : <Icon name="screen" size={14} />}
+            Capture Screen
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm"
             onClick={() => onPause(!paused)}
             aria-pressed={Boolean(paused)}
-            title={paused ? 'Resume listening' : 'Pause: audio is discarded while paused (the device stays open)'}
+            title={paused ? 'Resume listening' : 'Pause listening: audio is discarded while paused'}
           >
             <Icon name={paused ? 'play' : 'pause'} size={14} />
-            {paused ? 'Resume' : 'Pause'}
+            {paused ? 'Resume' : 'Pause Listening'}
           </button>
           <button type="button" className="btn btn--sm btn--stop" onClick={onStop} title="Stop and save session (Ctrl+Shift+R)">
             <Icon name="stop" size={14} filled />
@@ -95,6 +119,16 @@ export const SessionBar = memo(function SessionBar({ snapshot, mode, source, mic
       <button type="button" className="btn btn--primary" onClick={onStart} disabled={busy} title="Start session (Ctrl+Shift+R)">
         {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={14} filled />}
         {status === 'starting' ? 'Starting…' : status === 'stopping' ? 'Saving…' : 'Start'}
+      </button>
+      <button
+        type="button"
+        className="btn"
+        onClick={onCaptureScreen}
+        disabled={busy || capturingScreen}
+        title="Capture a screen or window to ask about questions, code, or tables (Ctrl+Shift+J)"
+      >
+        {capturingScreen ? <span className="spinner" aria-hidden="true" /> : <Icon name="screen" size={14} />}
+        Capture Screen
       </button>
     </section>
   );

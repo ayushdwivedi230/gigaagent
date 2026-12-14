@@ -32,6 +32,55 @@ export const INTERVIEW_TURN_STATES = [
 ] as const;
 export type InterviewTurnState = (typeof INTERVIEW_TURN_STATES)[number];
 
+export const TURN_PHASES = [
+  'idle',
+  'listening',
+  'collecting_utterance',
+  'evaluating_completeness',
+  'question_ready',
+  'user_speaking',
+  'generating_feedback',
+  'completed',
+] as const;
+export type TurnPhase = (typeof TURN_PHASES)[number];
+
+export type AnswerPipelineStage =
+  | 'analysing_question'
+  | 'verifying_calculation'
+  | 'generating'
+  | 'ready';
+
+export const ANSWER_MODES = [
+  'auto',
+  'technical',
+  'aptitude',
+  'hr-behavioral',
+  'critical-thinking',
+  'screen-analysis',
+] as const;
+export type AnswerMode = (typeof ANSWER_MODES)[number];
+
+export const ANSWER_MODE_LABELS: Record<AnswerMode, string> = {
+  auto: 'Auto Detect',
+  technical: 'Technical',
+  aptitude: 'Aptitude',
+  'hr-behavioral': 'HR & Behavioural',
+  'critical-thinking': 'Critical Thinking',
+  'screen-analysis': 'Screen Analysis',
+};
+
+export const RESPONSE_LENGTHS = ['quick', 'balanced', 'detailed'] as const;
+export type ResponseLength = (typeof RESPONSE_LENGTHS)[number];
+
+export const RESPONSE_LENGTH_LABELS: Record<ResponseLength, string> = {
+  quick: 'Quick',
+  balanced: 'Balanced',
+  detailed: 'Detailed',
+};
+
+export const TRANSCRIPTION_SENSITIVITIES = ['low', 'balanced', 'high'] as const;
+export type TranscriptionSensitivity = (typeof TRANSCRIPTION_SENSITIVITIES)[number];
+
 export interface DetectedSpeakerInfo {
   speakerId: string;
   audioSource: 'mic' | 'system';
@@ -57,6 +106,11 @@ export interface SpeakerIntelligenceSnapshot {
   pendingQuestionText: string | null;
   lastClassificationReason: string | null;
   speakers: DetectedSpeakerInfo[];
+  phase?: TurnPhase;
+  detectedCategory?: string | null;
+  recognizedQuestion?: string | null;
+  canGenerateNow?: boolean;
+  candidateResponseText?: string | null;
 }
 
 export type SessionStatus = 'idle' | 'starting' | 'active' | 'stopping';
@@ -82,10 +136,28 @@ export interface SuggestionItem {
   source?: 'gemini' | 'heuristic' | 'test';
   isQuestion?: boolean;
   question?: string;
-  formatType?: 'direct' | 'technical' | 'interview' | 'star' | 'followup' | 'meeting' | 'points' | 'code' | 'dsa';
+  formatType?:
+    | 'direct'
+    | 'technical'
+    | 'interview'
+    | 'star'
+    | 'followup'
+    | 'meeting'
+    | 'points'
+    | 'code'
+    | 'dsa'
+    | 'aptitude'
+    | 'hr'
+    | 'critical'
+    | 'screen';
   modelUsed?: string;
   hasVisualContext?: boolean;
   intent?: string;
+  category?: string;
+  categories?: string[];
+  answerMode?: AnswerMode;
+  responseLength?: ResponseLength;
+  mathVerified?: boolean;
   programmingLanguage?: string;
   followUpSuggestions?: string[];
   /** Presentation format the answer was generated in. */
@@ -137,6 +209,8 @@ export interface AskOptions {
   context?: string;
   formatType?: string;
   answerFormat?: AnswerFormat;
+  answerMode?: AnswerMode;
+  responseLength?: ResponseLength;
   speakingTargetSec?: number;
   action?: AnswerAction;
   /** Required for simplify / expand / example / rephrase. */
@@ -178,6 +252,8 @@ export interface ScreenAnalysisRequest {
   mode?: SessionMode;
   context?: string;
   screenshotId?: string;
+  answerMode?: AnswerMode;
+  responseLength?: ResponseLength;
 }
 
 export type GhostState = 'off' | 'applying' | 'active' | 'unsupported' | 'error';
@@ -215,6 +291,8 @@ export interface AppearanceSettings {
 
 export interface AiSettings {
   answerFormat: AnswerFormat;
+  answerMode: AnswerMode;
+  responseLength: ResponseLength;
   speakingTargetSec: number;
   /** Generate answers automatically when a question is detected in the transcript. */
   autoAnswer: boolean;
@@ -231,6 +309,16 @@ export interface PrivacySettings {
   allowCloudAi: boolean;
   allowCloudScreenshots: boolean;
   allowCloudTranscription: boolean;
+}
+
+export interface InputRouterKeyEvent {
+  key: string;
+  text: string;
+  vkCode: number;
+  ctrl: boolean;
+  shift: boolean;
+  alt: boolean;
+  clipboardText?: string;
 }
 
 export interface FocusProtectionStatus {
@@ -274,6 +362,9 @@ export interface AudioSettings {
   micDeviceId: string | null;
   defaultSource: SourceKind;
   defaultMode: SessionMode;
+  transcriptionSensitivity: TranscriptionSensitivity;
+  pauseToleranceMs: number;
+  waitForCandidateCompletion: boolean;
 }
 
 /** Non-secret preferences. Shared verbatim with the renderer. */
@@ -489,5 +580,5 @@ export type SessionEvent =
   | { type: 'quick-action-overlay'; state: QuickActionOverlayState }
   | { type: 'quick-action-opened' }
   | { type: 'speaker-intelligence'; snapshot: SpeakerIntelligenceSnapshot }
-  | { type: 'window-mode'; mode: WindowMode }
-  | { type: 'typing-mode'; active: boolean };
+  | { type: 'pipeline'; stage: AnswerPipelineStage; category?: string; question?: string }
+  | { type: 'window-mode'; mode: WindowMode };

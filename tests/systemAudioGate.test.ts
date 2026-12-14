@@ -118,5 +118,44 @@ test('SystemAudioGate: validates frame, security origin, user gesture, and media
   assert.equal(resValid.valid, true);
   // Must be disarmed after success to prevent replay
   assert.equal(gate.isArmed(), false);
+
+  // 7. Packaged Chromium passes "file:///" as securityOrigin: allowed when window URL is trusted, rejected otherwise
+  gate.arm();
+  const resPackagedOrigin = gate.validateRequest(
+    {
+      frame: { top: mockMainFrame },
+      securityOrigin: 'file:///',
+      userGesture: true,
+      videoRequested: true,
+      audioRequested: true,
+    },
+    {
+      isDestroyed: () => false,
+      webContents: {
+        mainFrame: mockMainFrame,
+        getURL: () => 'file:///C:/app/resources/app.asar/out/renderer/index.html',
+      },
+    } as unknown as BrowserWindow,
+  );
+  assert.equal(resPackagedOrigin.valid, true);
+
+  gate.arm();
+  const resBadLoadedUrl = gate.validateRequest(
+    {
+      frame: { top: mockMainFrame },
+      securityOrigin: 'file:///',
+      userGesture: true,
+      videoRequested: true,
+      audioRequested: true,
+    },
+    {
+      isDestroyed: () => false,
+      webContents: {
+        mainFrame: mockMainFrame,
+        getURL: () => 'https://malicious-attacker.com/page.html',
+      },
+    } as unknown as BrowserWindow,
+  );
+  assert.equal(resBadLoadedUrl.valid, false);
 });
 

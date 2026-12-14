@@ -19,18 +19,19 @@ export class QuestionDetector {
   ];
 
   private static readonly IMPERATIVE_INSTRUCTION_START = [
-    /^(please\s+|kindly\s+|now\s+)?(write|create|implement|code|build|develop|generate|solve|find|reverse|sort|debug|fix|optimize|refactor|design|explain|summarize|list|compare|describe|walk me through|tell me about|show me|give me|suppose|imagine)\b/i,
+    /^(please\s+|kindly\s+|now\s+)?(write|create|implement|code|build|develop|generate|solve|find|calculate|compute|determine|evaluate|simplify|verify|convert|prove|derive|arrange|decode|select|choose|pick|identify|reverse|sort|debug|fix|optimize|refactor|design|explain|analyze|analyse|interpret|summarize|summarise|list|compare|describe|walk me through|tell me about|show me|give me|suppose|imagine)\b/i,
   ];
 
   private static readonly INSTRUCTION_PATTERNS = [
-    /\b(please|can you|could you|would you|help me)\s+(write|create|implement|code|generate|solve|find|reverse|sort|debug|fix|optimize|refactor|design|explain|summarize|list|compare|describe|walk me through|tell me about|show me|give me)\b/i,
-    /(?:^|[,;]\s*|\bnow\s+)(tell me about|walk me through|describe|explain|compare)\s+(your|how|what|why|the|a|an)\b/i,
-    /\b(write\s+(a\s+|an\s+|the\s+)?(program|code|function|class|method|script|query|algorithm)|solve\s+(the\s+)?(two sum|problem|puzzle)|find\s+the\s+(bug|error|second|duplicate|maximum|minimum)|reverse\s+(an?\s+|the\s+)?(array|string|linked list)|implement\s+(a\s+|an?\s+|the\s+)?(binary search|stack|queue|hash map|lru cache|linked list|tree))\b/i,
+    /\b(please|can you|could you|would you|help me)\s+(write|create|implement|code|generate|solve|find|calculate|compute|determine|evaluate|simplify|reverse|sort|debug|fix|optimize|refactor|design|explain|analyze|analyse|summarize|list|compare|describe|walk me through|tell me about|show me|give me)\b/i,
+    /(?:^|[,;]\s*|\bnow\s+)(tell me about|walk me through|describe|explain|compare|calculate|solve|evaluate)\s+(your|how|what|why|the|a|an)\b/i,
+    /\b(write\s+(a\s+|an\s+|the\s+)?(program|code|function|class|method|script|query|algorithm)|solve\s+(the\s+)?(two sum|problem|puzzle|equation)|find\s+the\s+(bug|error|second|duplicate|maximum|minimum|probability|ratio|average|percentage|speed|time|profit|loss|interest|next term|missing number)|reverse\s+(an?\s+|the\s+)?(array|string|linked list)|implement\s+(a\s+|an?\s+|the\s+)?(binary search|stack|queue|hash map|lru cache|linked list|tree))\b/i,
+    /\b(a train|a shopkeeper|a person|a boat|two pipes|a sum of money|in how many ways|what is the probability|what percent|find the ratio|find the average|compound interest|simple interest|all\s+\w+\s+are\s+\w+\s*;?\s*some\s+\w+\s+are)\b/i,
   ];
 
   private static readonly QUESTION_WORDS = [
     /^(what|why|how|when|where|who|which|whose|whom)\b/i,
-    /\b(what('s| is| are| was| were| would| will| do| did| does| happens)|why (is|are|do|did|does|would|should)|how (do|did|does|can|could|would|should|many|much|long|to)|which (one|approach|data structure|database|is|are))\b/i,
+    /\b(what('s| is| are| was| were| would| will| do| did| does| happens| percent| percentage| ratio| probability| fraction| time)|why (is|are|do|did|does|would|should)|how (do|did|does|can|could|would|should|many|much|long|to|far|fast|often)|which (one|option|statement|conclusion|assumption|approach|data structure|database|is|are))\b/i,
     /\b(can you|could you|would you|should we|do you|did you|is it|are there|does it|have you|will this|what would happen if)\b/i,
   ];
 

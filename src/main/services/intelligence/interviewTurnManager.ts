@@ -4,7 +4,10 @@ import type {
   SpeakerIntelligenceSnapshot,
   SpeakerRole,
   TranscriptSegment,
+  TranscriptionSensitivity,
+  TurnPhase,
 } from '@shared/types';
+import { sensitivityConfidenceFloor } from '../deepgramParser';
 import { SpeakerAttributionService } from './speakerAttributionService';
 import { assessUtteranceCompletion, UtteranceBuffer } from './utteranceBuffer';
 import type { BufferedUtterance } from './utteranceBuffer';
@@ -15,6 +18,7 @@ import { logDiag } from '../diagnosticsLogger';
 export interface TriggeredInterviewQuestion {
   utterance: BufferedUtterance;
   classification: InterviewClassificationResult;
+  candidateResponse?: string | undefined;
 }
 
 export interface InterviewTurnManagerOptions {
@@ -24,6 +28,32 @@ export interface InterviewTurnManagerOptions {
   minSpeakerConfidence?: number;
   incompleteTimeoutMs?: number;
   selfSilenceRecoveryMs?: number;
+  pauseToleranceMs?: number;
+  transcriptionSensitivity?: TranscriptionSensitivity;
+  waitForCandidateCompletion?: boolean;
+}
+
+function mapStateToPhase(state: InterviewTurnState): TurnPhase {
+  switch (state) {
+    case 'IDLE':
+      return 'idle';
+    case 'INTERVIEWER_SPEAKING':
+      return 'collecting_utterance';
+    case 'QUESTION_PENDING':
+      return 'evaluating_completeness';
+    case 'QUESTION_COMPLETE':
+      return 'question_ready';
+    case 'SELF_SPEAKING':
+      return 'user_speaking';
+    case 'GENERATING_ANSWER':
+      return 'generating_feedback';
+    case 'WAITING_FOR_NEXT_QUESTION':
+      return 'completed';
+    case 'LISTENING_TO_INTERVIEWER':
+    case 'UNKNOWN_SPEAKER':
+    default:
+      return 'listening';
+  }
 }
 
 /**
@@ -40,8 +70,11 @@ export class InterviewTurnManager {
   private readonly onTriggerQuestion: (decision: TriggeredInterviewQuestion) => void;
   private readonly onCancelPendingAuto: (() => void) | undefined;
   private readonly minSpeakerConfidence: number;
-  private readonly incompleteTimeoutMs: number;
+  private incompleteTimeoutMs: number;
   private readonly selfSilenceRecoveryMs: number;
+  private pauseToleranceMs: number;
+  private minSttConfidence: number;
+  private waitForCandidateCompletion: boolean;
 
   private state: InterviewTurnState = 'IDLE';
   private mode: SessionMode = 'mock-interview';
@@ -50,6 +83,9 @@ export class InterviewTurnManager {
   private activeSpeakerId: string | null = null;
   private activeSpeakerConfidence = 0;
   private pendingQuestionText: string | null = null;
+  private detectedCategory: string | null = null;
+  private candidateResponseBuffer = '';
+  private readyDecision: TriggeredInterviewQuestion | null = null;
   private lastClassificationReason: string | null = null;
   private activeGenerationToken = 0;
   private readonly processedUtteranceIds = new Set<string>();
@@ -67,8 +103,29 @@ export class InterviewTurnManager {
     this.onTriggerQuestion = options.onTriggerQuestion;
     this.onCancelPendingAuto = options.onCancelPendingAuto;
     this.minSpeakerConfidence = options.minSpeakerConfidence ?? 0.7;
-    this.incompleteTimeoutMs = options.incompleteTimeoutMs ?? 2400;
+    this.pauseToleranceMs = options.pauseToleranceMs ?? 1400;
+    this.incompleteTimeoutMs = options.incompleteTimeoutMs ?? Math.max(2400, this.pauseToleranceMs + 1000);
     this.selfSilenceRecoveryMs = options.selfSilenceRecoveryMs ?? 2500;
+    this.minSttConfidence = sensitivityConfidenceFloor(options.transcriptionSensitivity ?? 'balanced');
+    this.waitForCandidateCompletion = options.waitForCandidateCompletion ?? false;
+  }
+
+  configure(opts: {
+    pauseToleranceMs?: number;
+    transcriptionSensitivity?: TranscriptionSensitivity;
+    waitForCandidateCompletion?: boolean;
+  }): void {
+    if (typeof opts.pauseToleranceMs === 'number' && Number.isFinite(opts.pauseToleranceMs)) {
+      this.pauseToleranceMs = Math.max(500, Math.min(4000, opts.pauseToleranceMs));
+      this.incompleteTimeoutMs = Math.max(2000, this.pauseToleranceMs + 1000);
+    }
+    if (opts.transcriptionSensitivity) {
+      this.minSttConfidence = sensitivityConfidenceFloor(opts.transcriptionSensitivity);
+    }
+    if (typeof opts.waitForCandidateCompletion === 'boolean') {
+      this.waitForCandidateCompletion = opts.waitForCandidateCompletion;
+    }
+    this.emitState();
   }
 
   reset(sessionActive: boolean, mode: SessionMode, options?: { inPersonMode?: boolean }): void {
@@ -83,6 +140,9 @@ export class InterviewTurnManager {
     this.activeSpeakerId = null;
     this.activeSpeakerConfidence = 0;
     this.pendingQuestionText = null;
+    this.detectedCategory = null;
+    this.candidateResponseBuffer = '';
+    this.readyDecision = null;
     this.lastClassificationReason = null;
     this.pendingSpeakerId = null;
     this.activeGenerationToken = 0;
@@ -143,9 +203,84 @@ export class InterviewTurnManager {
     return this.getSnapshot();
   }
 
+  clearPendingQuestion(): void {
+    this.clearFlushTimers();
+    this.buffer.clear();
+    this.pendingQuestionText = null;
+    this.detectedCategory = null;
+    this.candidateResponseBuffer = '';
+    this.readyDecision = null;
+    this.pendingSpeakerId = null;
+    if (this.state !== 'IDLE' && this.state !== 'GENERATING_ANSWER') {
+      this.state = 'LISTENING_TO_INTERVIEWER';
+    }
+    this.emitState();
+  }
+
+  /**
+   * Immediately triggers generation for a ready or currently buffered interviewer question
+   * (used by the explicit "Generate Answer" button in practice sessions).
+   */
+  triggerPendingNow(): TriggeredInterviewQuestion | null {
+    if (this.readyDecision) {
+      const decision: TriggeredInterviewQuestion = {
+        ...this.readyDecision,
+        candidateResponse: this.candidateResponseBuffer.trim() || undefined,
+      };
+      this.readyDecision = null;
+      this.candidateResponseBuffer = '';
+      this.state = 'GENERATING_ANSWER';
+      this.emitState();
+      this.onTriggerQuestion(decision);
+      return decision;
+    }
+
+    const spkId = this.pendingSpeakerId ?? this.attribution.getInterviewerSpeakerId();
+    const buf = spkId ? this.buffer.getBuffer(spkId) : null;
+    if (!buf || !buf.text.trim()) return null;
+
+    const classification = this.classifier.classify({
+      utteranceId: buf.utteranceId,
+      text: buf.text,
+      speakerRole: 'INTERVIEWER',
+      speakerId: buf.speakerId,
+      speakerConfidence: Math.max(this.minSpeakerConfidence, buf.speakerConfidence),
+      sttConfidence: buf.avgSttConfidence,
+      minSttConfidence: this.minSttConfidence,
+      pauseToleranceMs: this.pauseToleranceMs,
+      speechFinal: true,
+      utteranceEnd: true,
+      activeTopic: this.activeTopic,
+      activeLanguage: this.activeLanguage,
+    });
+
+    const sealed = this.buffer.consume(buf.speakerId);
+    if (!sealed) return null;
+    this.processedUtteranceIds.add(sealed.utteranceId);
+    this.pendingQuestionText = sealed.text;
+    this.detectedCategory = classification.category ?? classification.intentMeta.primaryCategory ?? null;
+
+    const decision: TriggeredInterviewQuestion = {
+      utterance: sealed,
+      classification,
+      candidateResponse: this.candidateResponseBuffer.trim() || undefined,
+    };
+    this.candidateResponseBuffer = '';
+    this.state = 'GENERATING_ANSWER';
+    this.emitState();
+    this.onTriggerQuestion(decision);
+    return decision;
+  }
+
   getSnapshot(): SpeakerIntelligenceSnapshot {
+    const canGenerateNow = Boolean(
+      this.readyDecision ||
+        this.pendingQuestionText?.trim() ||
+        (this.pendingSpeakerId && this.buffer.getBuffer(this.pendingSpeakerId)?.text.trim()),
+    );
     return {
       state: this.state,
+      phase: mapStateToPhase(this.state),
       mode: this.mode,
       inPersonMode: this.attribution.isInPersonMode(),
       calibrationActive: this.attribution.isCalibrationActive(),
@@ -156,6 +291,10 @@ export class InterviewTurnManager {
       activeSpeakerId: this.activeSpeakerId,
       activeSpeakerConfidence: this.activeSpeakerConfidence,
       pendingQuestionText: this.pendingQuestionText,
+      recognizedQuestion: this.pendingQuestionText,
+      detectedCategory: this.detectedCategory,
+      canGenerateNow,
+      candidateResponseText: this.candidateResponseBuffer || null,
       lastClassificationReason: this.lastClassificationReason,
       speakers: this.attribution.getSpeakers(),
     };
@@ -166,23 +305,22 @@ export class InterviewTurnManager {
    * and turn-taking state, and schedules or blocks automatic question triggering.
    */
   handleSegment(segment: TranscriptSegment, nowMs = Date.now()): { role: SpeakerRole; speakerId: string; confidence: number } {
-    const attributed =
-      segment.speakerRole && segment.speakerId && typeof segment.speakerConfidence === 'number'
-        ? {
-            role: segment.speakerRole,
-            speakerId: segment.speakerId,
-            confidence: segment.speakerConfidence,
-          }
-        : this.attribution.resolve({
-            speaker: segment.speaker,
-            speakerId: segment.speakerId,
-            speakerRole: segment.speakerRole,
-            speakerConfidence: segment.speakerConfidence,
-            sttConfidence: segment.sttConfidence,
-            text: segment.text,
-            isFinal: segment.isFinal,
-            timestampMs: nowMs,
-          });
+    const attributed = this.attribution.resolve({
+      speaker: segment.speaker,
+      speakerId: segment.speakerId,
+      speakerRole: segment.speakerRole,
+      speakerConfidence: segment.speakerConfidence,
+      sttConfidence: segment.sttConfidence,
+      text: segment.text,
+      isFinal: segment.isFinal,
+      timestampMs: nowMs,
+    });
+
+    // Guard against speaker-to-mic acoustic echo loops.
+    if (attributed.isEchoLikely) {
+      logDiag('TurnManager:EchoSuppressed', 'Suppressed probable microphone echo of system playback');
+      return { role: attributed.role, speakerId: attributed.speakerId, confidence: attributed.confidence };
+    }
 
     this.activeSpeakerRole = attributed.role;
     this.activeSpeakerId = attributed.speakerId;
@@ -193,14 +331,17 @@ export class InterviewTurnManager {
       return { role: attributed.role, speakerId: attributed.speakerId, confidence: attributed.confidence };
     }
 
-    // 1. SELF speech: transition to SELF_SPEAKING and NEVER trigger interviewer answer generation.
+    // 1. SELF speech: transition to SELF_SPEAKING and NEVER interrupt or fire interviewer answers prematurely.
     if (attributed.role === 'SELF') {
       // If interviewer had a buffered fragment pending and user started talking, cancel pending flush.
       this.clearFlushTimers();
       this.state = 'SELF_SPEAKING';
       this.scheduleSelfRecovery();
-      if (segment.isFinal) {
-        this.lastClassificationReason = 'SELF speech ignored by interview question trigger.';
+      if (segment.isFinal && segment.text.trim()) {
+        if (this.waitForCandidateCompletion && this.readyDecision) {
+          this.candidateResponseBuffer = `${this.candidateResponseBuffer} ${segment.text.trim()}`.trim();
+        }
+        this.lastClassificationReason = 'SELF speech recorded; auto-generation paused while candidate speaks.';
       }
       this.emitState();
       return { role: attributed.role, speakerId: attributed.speakerId, confidence: attributed.confidence };
@@ -248,6 +389,7 @@ export class InterviewTurnManager {
       speechFinal: segment.speechFinal,
       sttConfidence: segment.sttConfidence,
       nowMs,
+      maxJoinGapMs: Math.max(9000, this.pauseToleranceMs * 4),
     });
 
     if (duplicate) {
@@ -257,11 +399,14 @@ export class InterviewTurnManager {
     this.activeGenerationToken = buffer.generation;
     this.pendingSpeakerId = attributed.speakerId;
     this.pendingQuestionText = buffer.text;
+    const previewMeta = this.classifier.classifierPreviewCategory?.(buffer.text) ?? null;
+    if (previewMeta) this.detectedCategory = previewMeta;
     this.clearRecoveryTimer();
 
     const completion = assessUtteranceCompletion(buffer.text, {
       speechFinal: buffer.speechFinalSeen,
       utteranceEnd: buffer.utteranceEndSeen,
+      pauseToleranceMs: this.pauseToleranceMs,
     });
 
     if (!completion.isComplete || completion.recommendedWaitMs === null) {
@@ -288,6 +433,7 @@ export class InterviewTurnManager {
     const completion = assessUtteranceCompletion(buf.text, {
       speechFinal: true,
       utteranceEnd: true,
+      pauseToleranceMs: this.pauseToleranceMs,
     });
     if (completion.isComplete && completion.recommendedWaitMs !== null) {
       this.scheduleEvaluate(speakerId, buf.generation, completion.recommendedWaitMs);
@@ -327,7 +473,19 @@ export class InterviewTurnManager {
     this.recoveryTimer = setTimeout(() => {
       this.recoveryTimer = null;
       if (this.state === 'SELF_SPEAKING') {
-        this.state = 'WAITING_FOR_NEXT_QUESTION';
+        if (this.waitForCandidateCompletion && this.readyDecision && this.candidateResponseBuffer.trim().length > 0) {
+          const decision: TriggeredInterviewQuestion = {
+            ...this.readyDecision,
+            candidateResponse: this.candidateResponseBuffer.trim(),
+          };
+          this.readyDecision = null;
+          this.candidateResponseBuffer = '';
+          this.state = 'GENERATING_ANSWER';
+          this.emitState();
+          this.onTriggerQuestion(decision);
+          return;
+        }
+        this.state = this.readyDecision ? 'QUESTION_COMPLETE' : 'WAITING_FOR_NEXT_QUESTION';
         this.emitState();
       }
     }, this.selfSilenceRecoveryMs);
@@ -370,6 +528,8 @@ export class InterviewTurnManager {
       speakerId,
       speakerConfidence: currentConfidence,
       sttConfidence: buf.avgSttConfidence,
+      minSttConfidence: this.minSttConfidence,
+      pauseToleranceMs: this.pauseToleranceMs,
       speechFinal: buf.speechFinalSeen,
       utteranceEnd: buf.utteranceEndSeen,
       activeTopic: this.activeTopic,
@@ -401,14 +561,22 @@ export class InterviewTurnManager {
       return;
     }
 
-    // Gate passed: seal utterance, transition QUESTION_COMPLETE -> GENERATING_ANSWER.
+    // Gate passed: seal utterance, transition QUESTION_COMPLETE -> GENERATING_ANSWER (or hold for candidate turn if enabled).
     const sealed = this.buffer.consume(speakerId);
     if (!sealed) return;
     this.processedUtteranceIds.add(sealed.utteranceId);
     this.processedNormalizedTexts.set(norm, Date.now());
     this.pendingQuestionText = sealed.text;
+    this.detectedCategory = classification.category ?? classification.intentMeta.primaryCategory ?? null;
     this.state = 'QUESTION_COMPLETE';
     this.emitState();
+
+    if (this.waitForCandidateCompletion) {
+      this.readyDecision = { utterance: sealed, classification };
+      this.lastClassificationReason = `Question ready (${this.detectedCategory ?? 'General'}) — finish speaking or click Generate Answer.`;
+      this.emitState();
+      return;
+    }
 
     this.state = 'GENERATING_ANSWER';
     this.emitState();

@@ -26,12 +26,18 @@ export interface CompletionAssessment {
 }
 
 const DANGLING_END_WORDS =
-  /\b(a|an|the|and|or|but|so|because|if|when|while|about|between|of|in|on|at|to|for|with|from|into|onto|by|as|than|that|which|who|whom|whose|your|my|their|our|its|is|are|was|were|be|been|being|can|could|would|should|will|do|does|did|have|has|had|explain|describe|implement|write|compare|discuss|clarify|tell|show|give|walk|suppose|imagine)\s*$/i;
+  /\b(a|an|the|and|or|but|so|because|if|when|while|about|between|of|in|on|at|to|for|with|from|into|onto|by|as|than|that|which|who|whom|whose|your|my|their|our|its|is|are|was|were|be|been|being|can|could|would|should|will|do|does|did|have|has|had|explain|describe|implement|write|compare|discuss|clarify|tell|show|give|walk|suppose|imagine|calculate|compute|find|determine|evaluate|plus|minus|times|divided|equals|um|uh|hmm|wait|sorry|actually)\s*$/i;
 
-const SETUP_ONLY_PREFIX = /^(suppose|imagine|assume|given|let's say|say)\b/i;
+const SETUP_ONLY_PREFIX = /^(suppose|imagine|assume|given|let's say|let us say|consider|say|if a|a train|a shopkeeper|two pipes|there are)\b/i;
 
 const COMPLETE_CONVERSATIONAL_ASK =
-  /^(tell me about|walk me through|describe|explain|compare|write|implement|design|debug|fix|optimize|give me|show me|how|what|why|when|where|who|which|can you|could you|would you)\b/i;
+  /^(tell me about|walk me through|describe|explain|compare|write|implement|design|debug|fix|optimize|give me|show me|calculate|compute|determine|evaluate|find|solve|how|what|why|when|where|who|which|can you|could you|would you)\b/i;
+
+const ASK_CLAUSE_WORDS =
+  /\b(how|what|why|which|find|return|write|implement|explain|calculate|compute|determine|evaluate|solve|choose|select|prove)\b/i;
+
+const MULTI_PART_TRAILING =
+  /\b(for example|e\.g\.|such as|including|secondly|also|and then|furthermore|where|whose|given that)\s*$/i;
 
 function joinFragments(prev: string, next: string): string {
   const a = prev.trim();
@@ -58,7 +64,7 @@ function hasUnclosedPair(text: string): boolean {
  */
 export function assessUtteranceCompletion(
   text: string,
-  signals: { speechFinal?: boolean; utteranceEnd?: boolean } = {},
+  signals: { speechFinal?: boolean; utteranceEnd?: boolean; pauseToleranceMs?: number } = {},
 ): CompletionAssessment {
   const clean = text.trim();
   if (!clean) {
@@ -77,13 +83,19 @@ export function assessUtteranceCompletion(
   const stripped = clean.replace(/[.!?]+$/, '').trim();
   const words = stripped.split(/\s+/).filter(Boolean);
 
-  if (DANGLING_END_WORDS.test(stripped)) {
-    return { isComplete: false, score: 0.2, reason: 'Sentence ends with dangling word', recommendedWaitMs: null };
+  if (DANGLING_END_WORDS.test(stripped) || MULTI_PART_TRAILING.test(stripped)) {
+    return { isComplete: false, score: 0.2, reason: 'Sentence ends with dangling word or setup phrase', recommendedWaitMs: null };
   }
 
-  // Conditional setup ("Suppose you have a sorted array") without an ask clause yet.
-  if (SETUP_ONLY_PREFIX.test(stripped) && !clean.endsWith('?') && !/\b(how|what|why|find|return|write|implement|explain|calculate|determine)\b/i.test(stripped)) {
-    return { isComplete: false, score: 0.3, reason: 'Scenario setup awaiting question clause', recommendedWaitMs: null };
+  // Numerical / word-problem premise ("A train 120 meters long..." or "Suppose...") without an ask clause yet.
+  const hasNumericalSetup = /\d/.test(stripped) && words.length < 18 && !clean.endsWith('?') && !ASK_CLAUSE_WORDS.test(stripped);
+  if ((SETUP_ONLY_PREFIX.test(stripped) && !clean.endsWith('?') && !ASK_CLAUSE_WORDS.test(stripped)) || hasNumericalSetup) {
+    return { isComplete: false, score: 0.3, reason: 'Premise or numerical condition awaiting final question clause', recommendedWaitMs: null };
+  }
+
+  // Trailing bare number or unit mid-dictation ("speed is 60 km") without terminal punctuation.
+  if (!clean.endsWith('?') && !clean.endsWith('.') && /\b\d+(?:\.\d+)?(?:\s*(?:%|km|m|hr|hrs|hours?|min|mins|sec|secs|rs|rupees|dollars))?$/i.test(stripped) && !/\bequals?\b/i.test(stripped)) {
+    return { isComplete: false, score: 0.35, reason: 'Trailing number or unit awaiting rest of condition', recommendedWaitMs: null };
   }
 
   // Very short fragments (< 3 words) are incomplete unless they are explicit questions like "Why?"
@@ -94,24 +106,27 @@ export function assessUtteranceCompletion(
   const hasQuestionMark = clean.endsWith('?');
   const hasPeriod = clean.endsWith('.');
   const isCompleteAskPhrase = COMPLETE_CONVERSATIONAL_ASK.test(stripped) && words.length >= 4;
+  // Scale adaptive pause slightly when the user requests longer pause tolerance (e.g. numerical problems)
+  const scale = signals.pauseToleranceMs ? Math.max(0.6, Math.min(2.2, signals.pauseToleranceMs / 1400)) : 1;
+  const scaled = (ms: number): number => Math.round(ms * scale);
 
   if (hasQuestionMark) {
-    const waitMs = signals.utteranceEnd ? 60 : signals.speechFinal ? 180 : 380;
+    const waitMs = scaled(signals.utteranceEnd ? 60 : signals.speechFinal ? 180 : 380);
     return { isComplete: true, score: 0.96, reason: 'Complete question with terminal question mark', recommendedWaitMs: waitMs };
   }
 
   if (hasPeriod && (words.length >= 4 || (words.length >= 3 && COMPLETE_CONVERSATIONAL_ASK.test(stripped)))) {
-    const waitMs = signals.utteranceEnd ? 80 : signals.speechFinal ? 220 : 480;
+    const waitMs = scaled(signals.utteranceEnd ? 80 : signals.speechFinal ? 220 : 480);
     return { isComplete: true, score: 0.9, reason: 'Complete sentence with terminal period', recommendedWaitMs: waitMs };
   }
 
   if ((signals.utteranceEnd || signals.speechFinal) && (isCompleteAskPhrase || words.length >= 5)) {
-    const waitMs = signals.utteranceEnd ? 90 : 320;
+    const waitMs = scaled(signals.utteranceEnd ? 90 : 320);
     return { isComplete: true, score: 0.84, reason: 'Endpoint reached on complete utterance', recommendedWaitMs: waitMs };
   }
 
   if (words.length >= 6 && isCompleteAskPhrase) {
-    return { isComplete: true, score: 0.78, reason: 'Complete conversational instruction without punctuation', recommendedWaitMs: 650 };
+    return { isComplete: true, score: 0.78, reason: 'Complete conversational instruction without punctuation', recommendedWaitMs: scaled(650) };
   }
 
   return { isComplete: false, score: 0.45, reason: 'Awaiting end-of-turn signal or rest of sentence', recommendedWaitMs: null };
@@ -141,6 +156,7 @@ export class UtteranceBuffer {
     speechFinal?: boolean | undefined;
     sttConfidence?: number | undefined;
     nowMs?: number | undefined;
+    maxJoinGapMs?: number | undefined;
   }): { buffer: BufferedUtterance; duplicate: boolean } {
     const now = input.nowMs ?? Date.now();
     if (this.seenSegmentIds.has(input.segmentId)) {
@@ -171,9 +187,10 @@ export class UtteranceBuffer {
     const generation = ++this.generationCounter;
 
     const existing = this.buffers.get(input.speakerId);
+    const joinWindowMs = input.maxJoinGapMs ?? 9000;
     const canAppend =
       existing &&
-      now - existing.lastUpdatedAt < 8000 &&
+      now - existing.lastUpdatedAt < joinWindowMs &&
       // Do not glue a new sentence onto an already-punctuated complete question if a long pause passed
       !(existing.utteranceEndSeen && /[.?!]$/.test(existing.text));
 

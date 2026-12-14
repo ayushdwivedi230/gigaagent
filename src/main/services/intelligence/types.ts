@@ -1,4 +1,12 @@
-import type { AnswerAction, AnswerFormat, SessionMode, SpeakerRole } from '@shared/types';
+import type {
+  AnswerAction,
+  AnswerFormat,
+  AnswerMode,
+  AnswerPipelineStage,
+  ResponseLength,
+  SessionMode,
+  SpeakerRole,
+} from '@shared/types';
 
 export const TECHNICAL_INTENTS = [
   'CODE_GENERATION',
@@ -49,16 +57,35 @@ export const GENERAL_INTENTS = [
   'UNKNOWN',
 ] as const;
 
+export const MULTIDISCIPLINARY_INTENTS = [
+  'QUANTITATIVE_APTITUDE',
+  'LOGICAL_REASONING',
+  'VERBAL_ABILITY',
+  'DATA_INTERPRETATION',
+  'PUZZLE_ANALYTICAL',
+  'SITUATIONAL_JUDGEMENT',
+  'MANAGERIAL_QUESTION',
+  'GENERAL_KNOWLEDGE',
+  'CRITICAL_THINKING',
+  'MIXED_DOMAIN',
+] as const;
+
 export type IntentType =
   | (typeof TECHNICAL_INTENTS)[number]
   | (typeof INTERVIEW_INTENTS)[number]
   | (typeof MEETING_INTENTS)[number]
+  | (typeof MULTIDISCIPLINARY_INTENTS)[number]
   | (typeof GENERAL_INTENTS)[number];
 
 export type ExpectedResponseFormat =
   | 'code'
   | 'dsa'
   | 'technical'
+  | 'aptitude'
+  | 'data_interpretation'
+  | 'verbal'
+  | 'critical_thinking'
+  | 'screen_analysis'
   | 'interview_star'
   | 'interview_spoken'
   | 'meeting_summary'
@@ -77,6 +104,16 @@ export interface IntentMetadata {
   programmingLanguage?: string;
   isFollowUp?: boolean;
   onlyCodeRequested?: boolean;
+  /** Primary user-facing multidisciplinary category label (e.g. "Quantitative Aptitude"). */
+  primaryCategory?: string;
+  /** All matching categories when a question spans multiple domains simultaneously. */
+  categories?: string[];
+  /** Unified answer mode selected automatically or forced by user. */
+  answerModeResolved?: Exclude<AnswerMode, 'auto'>;
+  /** Extracted MCQ choices when present in text. */
+  mcqOptions?: string[];
+  /** Verified arithmetic calculations computed from explicit values in the prompt. */
+  mathHint?: string;
 }
 
 export interface QuestionDetectionResult {
@@ -128,14 +165,18 @@ export interface OrchestrationRequest {
   sessionId?: string | undefined;
   screenshotBase64?: string | undefined;
   answerFormat?: AnswerFormat | undefined;
+  answerMode?: AnswerMode | undefined;
+  responseLength?: ResponseLength | undefined;
   speakingTargetSec?: number | undefined;
   action?: AnswerAction | undefined;
   previousAnswer?: string | undefined;
+  candidateResponse?: string | undefined;
   customInstructions?: string | undefined;
   preparationProfile?: string | undefined;
   /** Caller-supplied id used for streaming deltas and cancellation. */
   requestId?: string | undefined;
   /** Receives the answer body so far (title line stripped) while streaming. */
   onDelta?: ((content: string) => void) | undefined;
+  onPipelineStage?: ((stage: AnswerPipelineStage, meta?: { category?: string; question?: string }) => void) | undefined;
   preferredModel?: string | undefined;
 }

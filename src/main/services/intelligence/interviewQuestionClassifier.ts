@@ -8,6 +8,16 @@ export type InterviewQuestionType =
   | 'TECHNICAL'
   | 'DSA'
   | 'CODING'
+  | 'QUANTITATIVE_APTITUDE'
+  | 'LOGICAL_REASONING'
+  | 'VERBAL_ABILITY'
+  | 'DATA_INTERPRETATION'
+  | 'PUZZLE'
+  | 'SJT'
+  | 'MANAGERIAL'
+  | 'CRITICAL_THINKING'
+  | 'GENERAL_KNOWLEDGE'
+  | 'MIXED_DOMAIN'
   | 'PROJECT'
   | 'RESUME'
   | 'HR'
@@ -21,6 +31,7 @@ export interface InterviewClassificationResult {
   speakerRole: SpeakerRole;
   speakerId: string;
   questionType: InterviewQuestionType;
+  category?: string;
   isQuestion: boolean;
   isComplete: boolean;
   isDirectedToCandidate: boolean;
@@ -37,6 +48,8 @@ export interface ClassifyInterviewInput {
   speakerId: string;
   speakerConfidence: number;
   sttConfidence?: number | undefined;
+  minSttConfidence?: number | undefined;
+  pauseToleranceMs?: number | undefined;
   speechFinal?: boolean | undefined;
   utteranceEnd?: boolean | undefined;
   activeTopic?: string | undefined;
@@ -72,6 +85,13 @@ const HR_PATTERNS = [
 export class InterviewQuestionClassifier {
   private readonly detector = new QuestionDetector();
   private readonly intentClassifier = new IntentClassifier();
+
+  classifierPreviewCategory(text: string): string | null {
+    const clean = text.trim();
+    if (!clean) return null;
+    const meta = this.intentClassifier.classify(clean);
+    return meta.primaryCategory ?? null;
+  }
 
   classify(input: ClassifyInterviewInput): InterviewClassificationResult {
     const clean = input.text.trim();
@@ -113,6 +133,7 @@ export class InterviewQuestionClassifier {
     const completion = assessUtteranceCompletion(clean, {
       speechFinal: input.speechFinal,
       utteranceEnd: input.utteranceEnd,
+      pauseToleranceMs: input.pauseToleranceMs,
     });
     if (!completion.isComplete) {
       return {
@@ -130,7 +151,8 @@ export class InterviewQuestionClassifier {
     }
 
     // 4. Low transcription confidence gate.
-    if (typeof input.sttConfidence === 'number' && input.sttConfidence < 0.45) {
+    const minStt = input.minSttConfidence ?? 0.42;
+    if (typeof input.sttConfidence === 'number' && input.sttConfidence < minStt) {
       return {
         speakerRole: input.speakerRole,
         speakerId: input.speakerId,
@@ -226,6 +248,7 @@ export class InterviewQuestionClassifier {
       speakerRole: 'INTERVIEWER',
       speakerId: input.speakerId,
       questionType,
+      category: baseMeta.primaryCategory,
       isQuestion: true,
       isComplete: true,
       isDirectedToCandidate: true,
@@ -242,6 +265,16 @@ export class InterviewQuestionClassifier {
   ): InterviewQuestionType {
     if (intent === 'DSA_PROBLEM') return 'DSA';
     if (intent === 'CODE_GENERATION' || intent === 'CODE_DEBUGGING' || intent === 'CODE_OPTIMIZATION' || intent === 'SQL_QUERY') return 'CODING';
+    if (intent === 'QUANTITATIVE_APTITUDE') return 'QUANTITATIVE_APTITUDE';
+    if (intent === 'LOGICAL_REASONING') return 'LOGICAL_REASONING';
+    if (intent === 'VERBAL_ABILITY') return 'VERBAL_ABILITY';
+    if (intent === 'DATA_INTERPRETATION') return 'DATA_INTERPRETATION';
+    if (intent === 'PUZZLE_ANALYTICAL') return 'PUZZLE';
+    if (intent === 'SITUATIONAL_JUDGEMENT') return 'SJT';
+    if (intent === 'MANAGERIAL_QUESTION') return 'MANAGERIAL';
+    if (intent === 'CRITICAL_THINKING') return 'CRITICAL_THINKING';
+    if (intent === 'GENERAL_KNOWLEDGE') return 'GENERAL_KNOWLEDGE';
+    if (intent === 'MIXED_DOMAIN') return 'MIXED_DOMAIN';
     if (intent === 'PROJECT_EXPLANATION') return 'PROJECT';
     if (flags.isResume || intent === 'SELF_INTRODUCTION' || intent === 'RESUME_QUESTION') return 'RESUME';
     if (intent === 'BEHAVIORAL_INTERVIEW' || intent === 'STAR_RESPONSE') return 'BEHAVIORAL';

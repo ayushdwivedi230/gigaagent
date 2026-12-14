@@ -32,6 +32,7 @@ import { QuickActionController } from './services/quickActionController';
 import { ShortcutManager } from './services/shortcutManager';
 import { StartupService } from './services/startupService';
 import { attachBrowserWindowFocusProtection, FocusProtectionService } from './services/focusProtectionService';
+import { inputRouterService } from './services/inputRouterService';
 import { WindowLifecycleController } from './services/windowLifecycle';
 import { initDiagnosticsLogger, logDiag } from './services/diagnosticsLogger';
 import type { Preferences, SessionSnapshot, ShortcutAction, WindowMode } from '@shared/types';
@@ -137,6 +138,13 @@ async function initServices(): Promise<void> {
     getTranscriptText: (sessionId) => service.getTranscriptText(sessionId),
     onUsage: (usage) => diagnosticsService?.setAiUsage(usage),
     onSpeakerStateChange: (snapshot) => service?.emitEvent({ type: 'speaker-intelligence', snapshot }),
+    onPipelineStage: (stage, meta) =>
+      service?.emitEvent({
+        type: 'pipeline',
+        stage,
+        ...(meta?.category ? { category: meta.category } : {}),
+        ...(meta?.question ? { question: meta.question } : {}),
+      }),
   });
 
   diagnosticsService.setExtrasProvider(() => ({
@@ -251,14 +259,16 @@ function configurePermissions(win: BrowserWindow): void {
     if (!validation.valid) {
       logDiag('SysAudioDiag:02-DisplayMedia', 'Capture request REJECTED', { reason: validation.reason });
       console.warn('[DisplayMedia] Capture request denied:', validation.reason);
-      return callback({});
+      void Promise.resolve(callback({}) as unknown).catch(() => {});
+      return;
     }
 
     const screenSource = await systemAudioGate.selectDesktopSource();
     if (!screenSource) {
       logDiag('SysAudioDiag:02-DisplayMedia', 'Capture request FAILED: no screen capture source found');
       console.warn('[DisplayMedia] No screen capture source found');
-      return callback({});
+      void Promise.resolve(callback({}) as unknown).catch(() => {});
+      return;
     }
 
     // Pass loopback audio and primary screen source to Chromium WASAPI loopback.
@@ -285,10 +295,9 @@ function showWindow(): void {
 }
 
 function sendShortcut(action: ShortcutAction): void {
-  if (action === 'quick-ask' && mainWindow && !mainWindow.isDestroyed()) {
-    focusProtectionService?.enterTypingMode(mainWindow);
-  } else {
-    showWindow();
+  showWindow();
+  if (action === 'quick-ask') {
+    inputRouterService.toggle();
   }
   service?.emitEvent({ type: 'shortcut', action });
 }
@@ -328,21 +337,6 @@ function registerShortcuts(prefs: Preferences): void {
       onTrigger: () => sendShortcut('quick-ask'),
     },
     {
-      key: 'focusInput',
-      accelerator: prefs.shortcuts.focusInput,
-      label: 'Focus prompt (Typing Mode)',
-      onTrigger: () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        if (focusProtectionService?.isTypingMode()) {
-          focusProtectionService.exitTypingMode(mainWindow);
-        } else {
-          windowLifecycle?.show();
-          focusProtectionService?.enterTypingMode(mainWindow);
-          service?.emitEvent({ type: 'shortcut', action: 'quick-ask' });
-        }
-      },
-    },
-    {
       key: 'captureScreen',
       accelerator: prefs.shortcuts.captureScreen,
       label: 'Capture screen context',
@@ -380,7 +374,11 @@ if (!app.requestSingleInstanceLock()) {
   app.setName(APP_NAME);
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', () => {
+    logDiag('Lifecycle', 'Second instance requested: showing main window non-activating');
+    showWindow();
+    setTimeout(() => showWindow(), 200);
+  });
 
   // Defence in depth: no web contents in this app may navigate away or open windows.
   app.on('web-contents-created', (_event, contents) => {
@@ -399,12 +397,22 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow = win;
     windowInvisibilityService.attach(win);
 
-    focusProtectionService = new FocusProtectionService({
-      onTypingChange: (active) => service?.emitEvent({ type: 'typing-mode', active }),
-    });
+    focusProtectionService = new FocusProtectionService();
     attachBrowserWindowFocusProtection(focusProtectionService, win, {
-      keepOnTop: currentMode() === 'compact' && prefs.layout.alwaysOnTop,
+      keepOnTop: prefs.layout.alwaysOnTop,
     });
+    inputRouterService.init(win);
+    let surfacedInitial = false;
+    win.once('ready-to-show', () => {
+      surfacedInitial = true;
+      showWindow();
+    });
+    setTimeout(() => {
+      if (!surfacedInitial && !win.isDestroyed()) {
+        surfacedInitial = true;
+        showWindow();
+      }
+    }, 1600);
 
     const qaWin = createQuickActionWindow({ contentProtection: windowInvisibilityService.isEnabled() });
     quickActionWindow = qaWin;
@@ -506,6 +514,7 @@ if (!app.requestSingleInstanceLock()) {
         quickAction: quickActionController,
         startupService,
         focusProtection: focusProtectionService,
+        inputRouter: inputRouterService,
         windowLifecycle,
         getDatabasePath: () => (repository instanceof SqliteSessionRepository ? repository.getFilePath() : null),
         flushDatabase: () => repository.flush?.(),
@@ -520,12 +529,11 @@ if (!app.requestSingleInstanceLock()) {
         setWindowMode: (mode) => {
           decoyCursorService?.hide();
           applyWindowMode(win, mode, settingsService.getPreferences().layout);
-          focusProtectionService?.setKeepOnTop(win, mode === 'compact' && settingsService.getPreferences().layout.alwaysOnTop);
+          focusProtectionService?.setKeepOnTop(win, settingsService.getPreferences().layout.alwaysOnTop);
         },
         setAlwaysOnTop: (value) => {
-          const float = value && currentMode() === 'compact';
-          setAlwaysOnTop(win, float);
-          focusProtectionService?.setKeepOnTop(win, float);
+          setAlwaysOnTop(win, value);
+          focusProtectionService?.setKeepOnTop(win, value);
         },
       },
     );

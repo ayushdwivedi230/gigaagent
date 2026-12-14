@@ -6,10 +6,17 @@ directories:
   buildResources: build
 files:
   - out/**/*
+  - build/Release/*.node
+  - src/native/build/Release/*.node
   - package.json
   - "!tests/**/*"
   - "!docs/**/*"
-  - "!src/**/*"
+  - "!src/**/*.ts"
+  - "!src/**/*.tsx"
+  - "!src/**/*.cc"
+  - "!src/**/*.rs"
+  - "!src/**/*.css"
+  - "!src/**/*.html"
   - "!**/*.map"
 asar: true
 asarUnpack:

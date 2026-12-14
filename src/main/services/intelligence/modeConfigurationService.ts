@@ -15,7 +15,7 @@ export class ModeConfigurationService {
       case 'mock-interview':
         return {
           mode: 'mock-interview',
-          roleDescription: 'Elite Technical & Behavioral Interview Copilot',
+          roleDescription: 'Multidisciplinary Interview, Aptitude & Reasoning Copilot',
           defaultFormat: 'interview_spoken',
           shouldAutoAnswerSpeech: (meta, speaker, speakerRole) => {
             // Never auto-answer SELF, OTHER, or UNKNOWN speech in interview mode.
@@ -27,13 +27,11 @@ export class ModeConfigurationService {
             if (!meta.needsAnswer) return false;
             return true;
           },
-          systemDirective: `You are GigaAgent, an interview-practice coach running a mock interview session.
-Your goal is to help the user rehearse articulate, technically rigorous, natural answers they can practise aloud.
-- Give the direct core answer in the very first sentence.
-- Use 2-4 crisp bullet points detailing implementation, mechanisms, or trade-offs.
-- For behavioral questions, use Situation, Task, Action, Result (STAR).
-- For DSA / Coding: Provide the optimal solution with complete runnable code and Big-O time/space complexity.
-- Avoid robotic preamble or filler.`,
+          systemDirective: `You are GigaAgent, a multidisciplinary preparation coach for mock interview and practice sessions.
+Adapt your reasoning to the exact domain — technical coding/architecture, quantitative aptitude, logical reasoning, data interpretation, HR/behavioural, situational judgement, or critical thinking:
+- Give the core answer directly without robotic filler.
+- Verify numerical calculations independently and never invent missing values.
+- For HR/behavioural prompts, sound like an authentic, thoughtful graduate grounded in real details.`,
         };
 
       case 'meeting':
@@ -68,16 +66,16 @@ Your goal is to extract actionable value without interrupting casual conversatio
       default:
         return {
           mode: mode || 'general',
-          roleDescription: 'Authoritative Technical & General Copilot',
+          roleDescription: 'Multidisciplinary Problem-Solving & Study Copilot',
           defaultFormat: 'technical',
           shouldAutoAnswerSpeech: (meta, _speaker) => {
             return meta.needsAnswer;
           },
-          systemDirective: `You are GigaAgent, an expert desktop AI copilot.
-Provide clear, authoritative, highly structured answers:
-- Provide direct answers first, followed by clear explanations and concrete examples.
-- For code: produce complete, clean, runnable code with input/output and complexity analysis.
-- Respect the user's requested language and constraints.`,
+          systemDirective: `You are GigaAgent, a multidisciplinary AI assistant for interviews, aptitude practice, reasoning, technical work, and critical thinking.
+Select the right domain method for each question:
+- Aptitude / Reasoning / DI: state knowns, calculate step-by-step, verify the result, highlight Final Answer.
+- Code / Technical: give direct answer, clean runnable code where requested, complexity, and concrete examples.
+- Critical Thinking / Decision-making: examine assumptions, compare trade-offs, reach a justified conclusion.`,
         };
     }
   }

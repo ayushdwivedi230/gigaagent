@@ -118,8 +118,10 @@ struct KeyEventPayload {
 
 static std::atomic<bool> g_routingEnabled{false};
 static std::atomic<bool> g_hookRunning{false};
+static std::atomic<bool> g_stopRequested{false};
 static std::atomic<DWORD> g_hookThreadId{0};
 static HHOOK g_keyboardHook = NULL;
+static HANDLE g_hookReadyEvent = NULL;
 static std::thread g_hookThread;
 static napi_threadsafe_function g_tsfn = NULL;
 
@@ -228,7 +230,9 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
         if (GetKeyState(VK_CAPITAL) & 0x0001) keyState[VK_CAPITAL] = 0x01;
 
         wchar_t buf[8] = {0};
-        HKL layout = GetKeyboardLayout(0);
+        HWND fg = GetForegroundWindow();
+        DWORD fgTid = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+        HKL layout = GetKeyboardLayout(fgTid);
         int chars = ToUnicodeEx(vk, kb->scanCode, keyState, buf, 8, 0, layout);
 
         if (chars > 0 && !ctrlDown && !altDown) {
@@ -262,12 +266,21 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
 }
 
 static void HookThreadMain() {
+  MSG dummy;
+  // Force Win32 message queue creation before signaling readiness so PostThreadMessageW never races.
+  PeekMessageW(&dummy, NULL, WM_USER, WM_USER, PM_NOREMOVE);
   g_hookThreadId.store(GetCurrentThreadId());
-  g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProc, GetModuleHandleW(NULL), 0);
+
+  if (!g_stopRequested.load()) {
+    g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProc, GetModuleHandleW(NULL), 0);
+  }
+  if (g_hookReadyEvent != NULL) {
+    SetEvent(g_hookReadyEvent);
+  }
 
   if (g_keyboardHook) {
     MSG msg;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+    while (!g_stopRequested.load() && GetMessageW(&msg, NULL, 0, 0) > 0) {
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }
@@ -327,9 +340,38 @@ napi_value StartInputRouter(napi_env env, napi_callback_info info) {
     return result;
   }
 
+  if (g_hookThread.joinable()) {
+    g_hookThread.join();
+  }
+  if (g_hookReadyEvent != NULL) {
+    CloseHandle(g_hookReadyEvent);
+    g_hookReadyEvent = NULL;
+  }
+
+  g_stopRequested.store(false);
+  g_hookReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
   g_hookRunning.store(true);
   g_hookThread = std::thread(HookThreadMain);
-  napi_get_boolean(env, true, &result);
+  if (g_hookReadyEvent != NULL) {
+    WaitForSingleObject(g_hookReadyEvent, 2000);
+  }
+  const bool started = g_keyboardHook != NULL;
+  if (!started) {
+    g_stopRequested.store(true);
+    if (g_hookThread.joinable()) {
+      g_hookThread.join();
+    }
+    if (g_hookReadyEvent != NULL) {
+      CloseHandle(g_hookReadyEvent);
+      g_hookReadyEvent = NULL;
+    }
+    if (g_tsfn != NULL) {
+      napi_release_threadsafe_function(g_tsfn, napi_tsfn_abort);
+      g_tsfn = NULL;
+    }
+    g_hookRunning.store(false);
+  }
+  napi_get_boolean(env, started, &result);
   return result;
 #else
   napi_get_boolean(env, false, &result);
@@ -341,12 +383,20 @@ napi_value StopInputRouter(napi_env env, napi_callback_info /*info*/) {
   napi_value result;
 #if defined(_WIN32)
   g_routingEnabled.store(false);
+  g_stopRequested.store(true);
+  if (g_hookReadyEvent != NULL) {
+    WaitForSingleObject(g_hookReadyEvent, 2000);
+  }
   DWORD tid = g_hookThreadId.load();
   if (tid != 0) {
     PostThreadMessageW(tid, WM_QUIT, 0, 0);
   }
   if (g_hookThread.joinable()) {
     g_hookThread.join();
+  }
+  if (g_hookReadyEvent != NULL) {
+    CloseHandle(g_hookReadyEvent);
+    g_hookReadyEvent = NULL;
   }
   if (g_tsfn != NULL) {
     napi_release_threadsafe_function(g_tsfn, napi_tsfn_abort);

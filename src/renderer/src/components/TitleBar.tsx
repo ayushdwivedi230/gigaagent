@@ -1,8 +1,10 @@
 import { memo } from 'react';
-import type { GhostState, InvisibilityStatus, WindowMode } from '@shared/types';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { GhostState, InvisibilityStatus, WindowBounds, WindowMode } from '@shared/types';
 import { BrandMark, Icon } from './Icon';
 
 const GHOST_LABEL: Record<GhostState, string> = { off: 'Off', applying: 'Applying…', active: 'On', unsupported: 'Unavailable', error: 'Error' };
+const winApi = (window as { api?: typeof window.api }).api ?? null;
 
 interface TitleBarProps {
   ghost: InvisibilityStatus | null;
@@ -19,8 +21,47 @@ export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMod
   const state: GhostState = ghost?.state ?? (ghost?.enabled ? 'active' : 'off');
   const unavailable = state === 'unsupported' || !ghost;
   const expanded = windowMode === 'expanded';
+
+  const onDragStart = (e: ReactPointerEvent<HTMLElement>): void => {
+    if (e.button !== 0 || !winApi?.window?.getBounds || !winApi?.window?.setBounds) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea, .titlebar__actions')) return;
+
+    const startX = e.screenX;
+    const startY = e.screenY;
+    let active = true;
+    let startBounds: WindowBounds | null = null;
+
+    const onMove = (ev: PointerEvent): void => {
+      if (!active || !startBounds) return;
+      winApi.window.setBounds({
+        x: Math.round(startBounds.x + (ev.screenX - startX)),
+        y: Math.round(startBounds.y + (ev.screenY - startY)),
+        width: startBounds.width,
+        height: startBounds.height,
+      });
+    };
+
+    const cleanup = (): void => {
+      active = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+
+    void winApi.window.getBounds().then((res) => {
+      if (active && res.ok) {
+        startBounds = res.value;
+      }
+    });
+  };
+
   return (
-    <header className="titlebar">
+    <header className="titlebar" onPointerDown={onDragStart}>
       <div className="titlebar__brand">
         <BrandMark />
         <h1 className="titlebar__name">GigaAgent</h1>

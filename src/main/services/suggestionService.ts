@@ -1,5 +1,6 @@
 import { parseAskOptions } from '@shared/validation';
 import type {
+  AnswerPipelineStage,
   AskOptions,
   Result,
   RunToolRequest,
@@ -48,6 +49,7 @@ export interface SuggestionServiceOptions {
   gemini?: Partial<GeminiClientOptions>;
   onUsage?: (usage: AiUsageSnapshot) => void;
   onSpeakerStateChange?: (snapshot: SpeakerIntelligenceSnapshot) => void;
+  onPipelineStage?: (stage: AnswerPipelineStage, meta?: { category?: string; question?: string }) => void;
 }
 
 export interface DetectedIntent {
@@ -73,8 +75,10 @@ export class SuggestionService {
   private readonly getProfileText: ((id: string) => string | undefined) | undefined;
   private readonly getTranscriptText: ((sessionId?: string) => string) | undefined;
   private readonly onUsage: ((usage: AiUsageSnapshot) => void) | undefined;
+  private readonly onPipelineStage: ((stage: AnswerPipelineStage, meta?: { category?: string; question?: string }) => void) | undefined;
   readonly turnManager: InterviewTurnManager;
   private readonly toolControllers = new Map<string, AbortController>();
+  private readonly inFlightScreenAnalyses = new Map<string, Promise<Result<SuggestionItem>>>();
   private activeAutoRequestId: string | null = null;
   private readonly usage: AiUsageSnapshot = {
     requests: 0,
@@ -106,6 +110,7 @@ export class SuggestionService {
     this.getProfileText = options.getProfileText;
     this.getTranscriptText = options.getTranscriptText;
     this.onUsage = options.onUsage;
+    this.onPipelineStage = options.onPipelineStage;
 
     this.client = new GeminiClient({
       getApiKey: () => this.settingsService.getEffectiveGeminiKey(),
@@ -144,7 +149,69 @@ export class SuggestionService {
           this.activeAutoRequestId = null;
         }
       },
+      pauseToleranceMs: this.settingsService.getPreferences().audio.pauseToleranceMs,
+      transcriptionSensitivity: this.settingsService.getPreferences().audio.transcriptionSensitivity,
+      waitForCandidateCompletion: this.settingsService.getPreferences().audio.waitForCandidateCompletion,
     });
+  }
+
+  applySettings(): void {
+    const audio = this.settingsService.getPreferences().audio;
+    this.turnManager.configure({
+      pauseToleranceMs: audio.pauseToleranceMs,
+      transcriptionSensitivity: audio.transcriptionSensitivity,
+      waitForCandidateCompletion: audio.waitForCandidateCompletion,
+    });
+  }
+
+  /**
+   * Immediately generates an answer for any ready/pending recognized question (or explicit question),
+   * or falls back to the latest interviewer/external utterance when practicing.
+   */
+  async generatePendingAnswer(explicitQuestion?: string, rawOptions?: AskOptions): Promise<Result<SuggestionItem>> {
+    const snap = this.turnManager.getSnapshot();
+    const trimmedExplicit = explicitQuestion?.trim();
+    const recentExternal = [...this.accumulatedSegments]
+      .reverse()
+      .find((s) => s.isFinal && s.speaker === 'system' && s.text.trim().length > 0)?.text;
+    const recentAny = [...this.accumulatedSegments]
+      .reverse()
+      .find((s) => s.isFinal && s.text.trim().length > 0)?.text;
+
+    const targetQuestion =
+      trimmedExplicit ||
+      snap.recognizedQuestion?.trim() ||
+      snap.pendingQuestionText?.trim() ||
+      recentExternal?.trim() ||
+      recentAny?.trim();
+
+    if (!targetQuestion) {
+      return {
+        ok: false,
+        error: {
+          code: 'INVALID_REQUEST',
+          message: 'No complete or pending question recognized yet. Speak or type a question first.',
+        },
+      };
+    }
+
+    const parsed = parseAskOptions(rawOptions);
+    if (!trimmedExplicit && snap.canGenerateNow) {
+      this.turnManager.clearPendingQuestion();
+    }
+    return this.askQuestion(targetQuestion, {
+      ...parsed,
+      ...(snap.candidateResponseText ? { context: `${parsed.context ? `${parsed.context}\n` : ''}[Your practiced answer]: ${snap.candidateResponseText}` } : {}),
+    });
+  }
+
+  clearConversationContext(): void {
+    this.orchestrator.contextManager.reset();
+    this.orchestrator.duplicateGuard.clear();
+    this.turnManager.clearPendingQuestion();
+    this.screenContextManager?.clear();
+    this.lastQueriedText = '';
+    logDiag('AIDiag:ContextCleared', 'Conversation context, pending buffer, and screen context cleared');
   }
 
   getSpeakerState(): SpeakerIntelligenceSnapshot {
@@ -243,6 +310,12 @@ export class SuggestionService {
       this.paused = false;
       this.activeAutoRequestId = null;
       this.orchestrator.setSession(sessionId, mode);
+      const audio = this.prefs().audio;
+      this.turnManager.configure({
+        pauseToleranceMs: audio.pauseToleranceMs,
+        transcriptionSensitivity: audio.transcriptionSensitivity,
+        waitForCandidateCompletion: audio.waitForCandidateCompletion,
+      });
       this.turnManager.reset(Boolean(sessionId), mode, { inPersonMode: this.turnManager.attribution.isInPersonMode() });
       if (this.debounceTimer) {
         clearTimeout(this.debounceTimer);
@@ -418,9 +491,12 @@ export class SuggestionService {
           sessionId: this.activeSessionId ?? undefined,
           screenshotBase64: activeScreen?.base64,
           answerFormat: prefs.ai.answerFormat,
+          answerMode: prefs.ai.answerMode,
+          responseLength: prefs.ai.responseLength,
           speakingTargetSec: prefs.ai.speakingTargetSec || undefined,
           customInstructions: prefs.ai.customInstructions || undefined,
           preparationProfile: this.profileText(),
+          onPipelineStage: this.onPipelineStage,
         });
         if (!res.ok && res.error.code !== 'CANCELLED') {
           this.generateHeuristicSuggestion(recentText, intent, res.error.message);
@@ -478,13 +554,17 @@ export class SuggestionService {
           speakerRole: 'INTERVIEWER',
           mode: 'mock-interview',
           context: recentContext || undefined,
+          candidateResponse: decision.candidateResponse,
           sessionId: this.activeSessionId,
           screenshotBase64: activeScreen?.base64,
           answerFormat: prefs.ai.answerFormat,
+          answerMode: prefs.ai.answerMode,
+          responseLength: prefs.ai.responseLength,
           speakingTargetSec: prefs.ai.speakingTargetSec || undefined,
           customInstructions: prefs.ai.customInstructions || undefined,
           preparationProfile: this.profileText(),
           requestId: autoReqId,
+          onPipelineStage: this.onPipelineStage,
         });
         if (!res.ok && res.error.code !== 'CANCELLED') {
           this.generateHeuristicSuggestion(questionText, { isQuestion: true, questionText, speaker: 'system', topic: 'mock-interview' }, res.error.message);
@@ -532,6 +612,8 @@ export class SuggestionService {
       sessionId: this.activeSessionId ?? undefined,
       screenshotBase64: activeScreen?.base64,
       answerFormat: options.answerFormat ?? prefs.ai.answerFormat,
+      answerMode: options.answerMode ?? prefs.ai.answerMode,
+      responseLength: options.responseLength ?? prefs.ai.responseLength,
       speakingTargetSec: (options.speakingTargetSec ?? prefs.ai.speakingTargetSec) || undefined,
       action: options.action,
       previousAnswer: options.previousAnswer,
@@ -539,6 +621,7 @@ export class SuggestionService {
       preparationProfile: this.profileText(),
       requestId: options.requestId,
       onDelta: this.throttledDelta(options.requestId, question),
+      onPipelineStage: this.onPipelineStage,
     });
 
     if (!res.ok) return res;
@@ -584,24 +667,42 @@ export class SuggestionService {
     }
 
     const mode = request.mode ?? this.currentMode ?? 'mock-interview';
-    const res = await this.orchestrator.processUtterance({
-      text: request.question,
-      isManual: true,
-      mode,
-      context: request.context,
-      sessionId: this.activeSessionId ?? undefined,
-      screenshotBase64: screenshot.base64,
-      answerFormat: prefs.ai.answerFormat,
-      customInstructions: prefs.ai.customInstructions || undefined,
-      requestId: request.requestId,
-      onDelta: this.throttledDelta(request.requestId, request.question),
+    const dedupeKey = `${screenshot.id}::${request.question.trim().toLowerCase()}::${request.answerMode ?? prefs.ai.answerMode}`;
+    const existing = this.inFlightScreenAnalyses.get(dedupeKey);
+    if (existing) {
+      logDiag('ScreenDiag:04-Dedupe', 'Returning existing in-flight screenshot analysis promise', { dedupeKey });
+      return existing;
+    }
+
+    const runPromise = (async (): Promise<Result<SuggestionItem>> => {
+      const res = await this.orchestrator.processUtterance({
+        text: request.question,
+        isManual: true,
+        mode,
+        context: request.context,
+        sessionId: this.activeSessionId ?? undefined,
+        screenshotBase64: screenshot.base64,
+        answerFormat: prefs.ai.answerFormat,
+        answerMode: request.answerMode ?? (prefs.ai.answerMode === 'auto' ? 'screen-analysis' : prefs.ai.answerMode),
+        responseLength: request.responseLength ?? prefs.ai.responseLength,
+        customInstructions: prefs.ai.customInstructions || undefined,
+        preparationProfile: this.profileText(),
+        requestId: request.requestId,
+        onDelta: this.throttledDelta(request.requestId, request.question),
+        onPipelineStage: this.onPipelineStage,
+      });
+
+      if (!res.ok) return res;
+      if (!res.value) {
+        return { ok: false, error: { code: 'SOURCE_FAILED', message: 'No analysis was produced. Try asking a more specific question.' } };
+      }
+      return { ok: true, value: res.value };
+    })().finally(() => {
+      this.inFlightScreenAnalyses.delete(dedupeKey);
     });
 
-    if (!res.ok) return res;
-    if (!res.value) {
-      return { ok: false, error: { code: 'SOURCE_FAILED', message: 'No analysis was produced. Try asking a more specific question.' } };
-    }
-    return { ok: true, value: res.value };
+    this.inFlightScreenAnalyses.set(dedupeKey, runPromise);
+    return runPromise;
   }
 
   /** Runs a mode tool (summary, flashcards, answer evaluation…) over supplied text or the transcript. */

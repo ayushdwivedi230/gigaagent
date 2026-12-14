@@ -6,8 +6,8 @@ import type { LayoutSettings, WindowBounds, WindowMode } from '@shared/types';
 export const APP_NAME = 'GigaAgent';
 export const APP_ID = 'com.gigaagent.desktop';
 
-export const COMPACT_SIZE = { width: 400, height: 660, minWidth: 340, minHeight: 480 } as const;
-export const EXPANDED_SIZE = { width: 1240, height: 780, minWidth: 940, minHeight: 560 } as const;
+export const COMPACT_SIZE = { width: 400, height: 660, minWidth: 300, minHeight: 340 } as const;
+export const EXPANDED_SIZE = { width: 1240, height: 780, minWidth: 520, minHeight: 380 } as const;
 export const QUICK_ACTION_SIZE = { width: 376, height: 332 } as const;
 
 const devUrl = (): string | undefined =>
@@ -104,7 +104,7 @@ export function applyWindowMode(win: BrowserWindow, mode: WindowMode, layout: La
   win.setMinimumSize(COMPACT_SIZE.minWidth, COMPACT_SIZE.minHeight);
   win.setBounds(resolveBounds(mode, layout), false);
   win.setMinimumSize(limits.minWidth, limits.minHeight);
-  setAlwaysOnTop(win, mode === 'compact' && layout.alwaysOnTop);
+  setAlwaysOnTop(win, layout.alwaysOnTop);
   try {
     if (mode === 'compact' && layout.clickThrough === true) {
       win.setIgnoreMouseEvents(true, { forward: true });
@@ -139,7 +139,7 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     transparent: true,
     focusable: false,
     skipTaskbar: true,
-    alwaysOnTop: mode === 'compact' && options.layout.alwaysOnTop,
+    alwaysOnTop: options.layout.alwaysOnTop,
     title: APP_NAME,
     hasShadow: true,
     resizable: true,
@@ -161,7 +161,7 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
   // Ghost Mode & taskbar exclusion apply from the very first frame and stay enforced on show/restore.
   win.setSkipTaskbar(true);
   win.setContentProtection(options.contentProtection);
-  setAlwaysOnTop(win, mode === 'compact' && options.layout.alwaysOnTop);
+  setAlwaysOnTop(win, options.layout.alwaysOnTop);
   win.on('show', () => {
     if (!win.isDestroyed()) win.setSkipTaskbar(true);
   });

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { dialog, ipcMain } from 'electron';
+import { clipboard, dialog, ipcMain } from 'electron';
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { IPC } from '@shared/ipc';
 import { buildSessionExport, exportFileStem } from '@shared/export';
@@ -34,6 +34,8 @@ import type { LibraryStore } from './services/sessionRepository';
 import type { QuickActionController } from './services/quickActionController';
 import type { StartupService } from './services/startupService';
 import type { FocusProtectionService } from './services/focusProtectionService';
+import type { InputRouterService } from './services/inputRouterService';
+import { inputRouterService } from './services/inputRouterService';
 import type { WindowLifecycleController } from './services/windowLifecycle';
 import { logDiag } from './services/diagnosticsLogger';
 
@@ -51,6 +53,7 @@ export interface IpcExtras {
   quickAction?: QuickActionController;
   startupService?: StartupService;
   focusProtection?: FocusProtectionService;
+  inputRouter?: InputRouterService;
   windowLifecycle?: WindowLifecycleController;
   /** Injected for tests. */
   dialogs?: Pick<typeof dialog, 'showSaveDialog'>;
@@ -154,6 +157,7 @@ export function registerIpc(
       }
     }
     const saved = settingsService.saveSettings(updates);
+    suggestionService?.applySettings();
     if (typeof updates.screenShareInvisibility === 'boolean' && windowInvisibilityService) {
       windowInvisibilityService.setEnabled(updates.screenShareInvisibility);
     }
@@ -211,6 +215,20 @@ export function registerIpc(
     const question = parseQuestion(rawQuestion);
     if (!question.ok) return question;
     return suggestionService ? suggestionService.askQuestion(question.value, parseAskOptions(rawOptions)) : noAi();
+  });
+
+  handle(IPC.aiGeneratePending, (raw) => {
+    if (!suggestionService) return noAi();
+    const payload = typeof raw === 'object' && raw !== null ? (raw as { question?: unknown; options?: unknown }) : {};
+    const explicitQuestion = typeof payload.question === 'string' && payload.question.trim() ? payload.question.trim().slice(0, 4000) : undefined;
+    return suggestionService.generatePendingAnswer(explicitQuestion, parseAskOptions(payload.options));
+  });
+
+  handle(IPC.aiClearContext, () => {
+    if (!suggestionService) return noAi();
+    suggestionService.clearConversationContext();
+    extras.quickAction?.broadcastState();
+    return ok({ cleared: true });
   });
 
   handle(IPC.aiCancel, (raw) => {
@@ -273,6 +291,9 @@ export function registerIpc(
     if (typeof input.mode === 'string' && (SESSION_MODES as readonly string[]).includes(input.mode)) req.mode = input.mode as ScreenAnalysisRequest['mode'] & string;
     if (typeof input.context === 'string') req.context = input.context.slice(-24_000);
     if (typeof input.screenshotId === 'string') req.screenshotId = input.screenshotId.slice(0, 100);
+    const parsedAsk = parseAskOptions(input);
+    if (parsedAsk.answerMode) req.answerMode = parsedAsk.answerMode;
+    if (parsedAsk.responseLength) req.responseLength = parsedAsk.responseLength;
     const requestId = parseRequestId(input.requestId);
     if (requestId.ok) req.requestId = requestId.value;
     return suggestionService.analyzeScreenshot(req);
@@ -515,6 +536,28 @@ export function registerIpc(
     extras.setAlwaysOnTop?.(raw);
     return ok({ alwaysOnTop: raw });
   });
+  handle(IPC.windowGetBounds, () => {
+    if (win.isDestroyed()) return err('INTERNAL', 'Window is unavailable.');
+    return ok(win.getBounds());
+  });
+  const onWindowSetBounds = (event: IpcMainEvent, raw: unknown): void => {
+    if (!trusted(event) || win.isDestroyed()) return;
+    if (typeof raw !== 'object' || raw === null) return;
+    const input = raw as Partial<Record<'x' | 'y' | 'width' | 'height', unknown>>;
+    const current = win.getBounds();
+    const [minW, minH] = win.getMinimumSize();
+    const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : fallback);
+    const next = {
+      x: num(input.x, current.x),
+      y: num(input.y, current.y),
+      width: Math.max(minW || 300, Math.min(4096, num(input.width, current.width))),
+      height: Math.max(minH || 340, Math.min(4096, num(input.height, current.height))),
+    };
+    try {
+      win.setBounds(next, false);
+    } catch {}
+  };
+  ipcMain.on(IPC.windowSetBounds, onWindowSetBounds);
   handle(IPC.windowSetIgnoreMouseEvents, (raw) => {
     if (typeof raw !== 'object' || raw === null) return err('INVALID_REQUEST', 'Expected object.');
     const { ignore, forward } = raw as { ignore: boolean; forward?: boolean };
@@ -528,14 +571,15 @@ export function registerIpc(
     }
     return ok({ ignore, forward: forward ?? true });
   });
-  handle(IPC.windowEnterTyping, () => {
-    if (!extras.focusProtection) return err('INTERNAL', 'Focus protection service is unavailable.');
-    return ok({ active: extras.focusProtection.enterTypingMode(win) });
+  handle(IPC.inputRouterSetEnabled, (raw) => {
+    if (typeof raw !== 'boolean') return err('INVALID_REQUEST', 'Expected boolean.');
+    const router = extras.inputRouter ?? inputRouterService;
+    return ok({ enabled: router.setEnabled(raw) });
   });
-  handle(IPC.windowExitTyping, () => {
-    if (!extras.focusProtection) return ok({ active: false });
-    extras.focusProtection.exitTypingMode(win);
-    return ok({ active: extras.focusProtection.isTypingMode() });
+  handle(IPC.inputRouterCopyText, (raw) => {
+    if (typeof raw !== 'string') return err('INVALID_REQUEST', 'Expected string.');
+    clipboard.writeText(raw);
+    return ok({ copied: true });
   });
   handle(IPC.focusProtectionStatus, () => {
     if (!extras.focusProtection) {
@@ -568,6 +612,7 @@ export function registerIpc(
     ipcMain.removeListener(IPC.audioChunk, onAudioChunk);
     ipcMain.removeListener(IPC.diagLog, onDiagLog);
     ipcMain.removeListener(IPC.quickActionReportState, onQuickActionReportState);
+    ipcMain.removeListener(IPC.windowSetBounds, onWindowSetBounds);
     for (const channel of Object.values(IPC)) ipcMain.removeHandler(channel);
   };
 }

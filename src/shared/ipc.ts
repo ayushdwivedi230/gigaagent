@@ -3,6 +3,7 @@ import type {
   ClientSettings,
   ExportSessionRequest,
   FocusProtectionStatus,
+  InputRouterKeyEvent,
   LibraryItem,
   LibraryQuery,
   QuickActionCommand,
@@ -26,6 +27,7 @@ import type {
   StartSessionRequest,
   SuggestionItem,
   UpdateSettingsRequest,
+  WindowBounds,
 } from './types';
 
 /** Channel names. Only runtime export of this module so the sandboxed preload stays tiny. */
@@ -44,6 +46,8 @@ export const IPC = {
   audioChunk: 'audio:chunk',
   geminiTest: 'gemini:test',
   aiAsk: 'ai:ask',
+  aiGeneratePending: 'ai:generate-pending',
+  aiClearContext: 'ai:clear-context',
   screenGetSources: 'screen:get-sources',
   screenCapture: 'screen:capture',
   screenConfirm: 'screen:confirm',
@@ -73,9 +77,13 @@ export const IPC = {
   dataWipe: 'data:wipe',
   windowSetMode: 'window:set-mode',
   windowSetAlwaysOnTop: 'window:set-always-on-top',
+  windowGetBounds: 'window:get-bounds',
+  windowSetBounds: 'window:set-bounds',
   windowSetIgnoreMouseEvents: 'window:set-ignore-mouse-events',
-  windowEnterTyping: 'window:enter-typing',
-  windowExitTyping: 'window:exit-typing',
+  inputRouterSetEnabled: 'inputRouter:setEnabled',
+  inputRouterCopyText: 'inputRouter:copyText',
+  inputRouterStateChanged: 'inputRouter:stateChanged',
+  inputRouterKeyEvent: 'inputRouter:keyEvent',
   focusProtectionStatus: 'window:focus-protection-status',
   decoyCursorShow: 'decoy-cursor:show',
   decoyCursorHide: 'decoy-cursor:hide',
@@ -125,6 +133,10 @@ export interface MeetingAssistantApi {
   };
   ai: {
     ask(question: string, options?: AskOptions): Promise<Result<SuggestionItem>>;
+    /** Generates an answer immediately for a pending/recognized question or current context. */
+    generatePending(question?: string, options?: AskOptions): Promise<Result<SuggestionItem>>;
+    /** Clears short-term conversation context and pending turn buffer. */
+    clearContext(): Promise<Result<{ cleared: boolean }>>;
     /** Cancels an in-flight answer. Without an id, cancels everything in flight. */
     cancel(requestId?: string): Promise<Result<{ cancelled: number }>>;
     /** Runs a mode tool (summary, flashcards, answer evaluation…) over text or the session transcript. */
@@ -168,12 +180,19 @@ export interface MeetingAssistantApi {
     exit(): void;
     setMode(mode: WindowMode): Promise<Result<{ mode: WindowMode }>>;
     setAlwaysOnTop(value: boolean): Promise<Result<{ alwaysOnTop: boolean }>>;
+    getBounds(): Promise<Result<WindowBounds>>;
+    setBounds(bounds: Partial<WindowBounds>): void;
     setIgnoreMouseEvents(ignore: boolean, options?: { forward?: boolean }): Promise<Result<{ ignore: boolean; forward?: boolean }>>;
-    enterTypingMode(): Promise<Result<{ active: boolean }>>;
-    exitTypingMode(): Promise<Result<{ active: boolean }>>;
     getFocusProtectionStatus(): Promise<Result<FocusProtectionStatus>>;
     showDecoyCursor(point: { x: number; y: number }): Promise<Result<{ shown: boolean }>>;
     hideDecoyCursor(): Promise<Result<{ hidden: boolean }>>;
+  };
+  /** Non-activating low-level keyboard router for AskBar virtual input. */
+  inputRouter: {
+    setEnabled(enabled: boolean): Promise<Result<{ enabled: boolean }>>;
+    copyText(text: string): Promise<Result<{ copied: boolean }>>;
+    onStateChanged(cb: (state: { enabled: boolean }) => void): () => void;
+    onKeyEvent(cb: (ev: InputRouterKeyEvent) => void): () => void;
   };
   /** Screen-share invisibility & window capture exclusion controls. */
   invisibility: {

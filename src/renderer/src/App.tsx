@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PANEL_MAX, PANEL_MIN } from '@shared/settings';
 import { resolveQuickAskRequest } from '@shared/quickAction';
-import type { AnswerAction, AnswerFormat, LibraryItem, SessionMode, SourceKind, SuggestionItem } from '@shared/types';
+import type { AnswerAction, AnswerFormat, AnswerMode, LibraryItem, ResponseLength, SessionMode, SourceKind, SuggestionItem } from '@shared/types';
 import { useAssistant } from './state/useAssistant';
 import { AnswerPanel } from './components/AnswerPanel';
 import { AskBar } from './components/AskBar';
@@ -18,6 +18,7 @@ import type { SettingsSection } from './components/SettingsDialog';
 import { Splitter } from './components/Splitter';
 import { StealthCursor } from './components/StealthCursor';
 import { TitleBar } from './components/TitleBar';
+import { ResizeHandles } from './components/ResizeHandles';
 import { TranscriptPanel } from './components/TranscriptPanel';
 import { useMousePassthrough } from './state/useMousePassthrough';
 
@@ -72,7 +73,8 @@ export default function App() {
   const [rightTab, setRightTab] = useState<RightTab>('insights');
   const [leftWidth, setLeftWidth] = useState(prefs.layout.leftWidth);
   const [rightWidth, setRightWidth] = useState(prefs.layout.rightWidth);
-  const askRef = useRef<HTMLTextAreaElement>(null);
+  const [isTypingActive, setIsTypingActive] = useState(false);
+  const askRef = useRef<HTMLElement>(null);
 
   // ── Smart Click-Through & Cursor Passthrough ─────────────────────────────
   useMousePassthrough({
@@ -107,7 +109,7 @@ export default function App() {
 
   const focusAsk = useCallback(() => {
     setCompactTab('answer');
-    requestAnimationFrame(() => askRef.current?.focus());
+    void winApi?.inputRouter?.setEnabled(true);
   }, []);
 
   const openSettings = useCallback((s: SettingsSection = 'general') => {
@@ -146,16 +148,29 @@ export default function App() {
       } else if (mod && e.shiftKey && key === 'h') {
         e.preventDefault();
         toggleGhost();
-      } else if (e.key === 'Escape' && a.typingMode) {
+      } else if (e.key === 'Escape' && isTypingActive) {
         e.preventDefault();
-        void a.exitTypingMode();
+        void winApi?.inputRouter?.setEnabled(false);
       } else if (e.key === 'Escape' && !settingsOpen && a.isGenerating) {
         a.cancel();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [a.cancel, a.exitTypingMode, a.isGenerating, a.typingMode, focusAsk, openSettings, settingsOpen, toggleGhost, toggleSession, toggleWindow]);
+  }, [a.cancel, a.isGenerating, focusAsk, isTypingActive, openSettings, settingsOpen, toggleGhost, toggleSession, toggleWindow]);
+
+  // Clicking anywhere outside AskBar disables non-activating keyboard routing immediately.
+  useEffect(() => {
+    const onDocMouseDown = (e: MouseEvent): void => {
+      const target = e.target as Node | null;
+      if (askRef.current && target && askRef.current.contains(target)) {
+        return;
+      }
+      void winApi?.inputRouter?.setEnabled(false);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, []);
 
   // ── Global shortcuts relayed from the main process ───────────────────────
   useEffect(() => {
@@ -267,6 +282,46 @@ export default function App() {
     },
     [a.activeAnswer, a.reviseAnswer, a.updatePrefs],
   );
+  const onAnswerMode = useCallback(
+    (answerMode: AnswerMode) => {
+      void a.updatePrefs({ ai: { answerMode } });
+      if (a.activeAnswer && a.activeAnswer.source !== 'heuristic' && !a.activeAnswer.tool) {
+        void a.reviseAnswer(a.activeAnswer, 'regenerate', undefined, { answerMode });
+      }
+    },
+    [a.activeAnswer, a.reviseAnswer, a.updatePrefs],
+  );
+  const onResponseLength = useCallback(
+    (responseLength: ResponseLength) => {
+      void a.updatePrefs({ ai: { responseLength } });
+      if (a.activeAnswer && a.activeAnswer.source !== 'heuristic' && !a.activeAnswer.tool) {
+        void a.reviseAnswer(a.activeAnswer, 'regenerate', undefined, { responseLength });
+      }
+    },
+    [a.activeAnswer, a.reviseAnswer, a.updatePrefs],
+  );
+  const onCaptureAndPreview = useCallback(() => {
+    void a.captureScreen().then((shot) => {
+      if (shot) {
+        setCompactTab('context');
+        setRightTab('screen');
+      }
+    });
+  }, [a.captureScreen]);
+  const onGenerateNow = useCallback(() => {
+    setCompactTab('answer');
+    const typed = draft.trim();
+    if (typed) {
+      void a.ask(typed);
+      setDraft('');
+      return;
+    }
+    void a.generatePendingAnswer();
+  }, [a.ask, a.generatePendingAnswer, draft]);
+  const onClearAllContext = useCallback(() => {
+    void a.clearConversationContext();
+    a.clearLiveSegments();
+  }, [a.clearConversationContext, a.clearLiveSegments]);
   const onSaveAnswer = useCallback(
     (answer: SuggestionItem) => {
       const sessionId = a.history.some((h) => h.id === answer.sessionId) ? answer.sessionId : null;
@@ -315,15 +370,29 @@ export default function App() {
   const profileName = useMemo(() => a.library.find((i) => i.id === prefs.ai.activeProfileId)?.title ?? null, [a.library, prefs.ai.activeProfileId]);
   const cloudShots = prefs.privacy.allowCloudAi && prefs.privacy.allowCloudScreenshots;
 
+  const canGenerateAnswer = Boolean(
+    draft.trim() ||
+      a.speakerIntelligence?.canGenerateNow ||
+      a.speakerIntelligence?.recognizedQuestion ||
+      finalLines > 0,
+  );
+
   const answerPanel = (
     <AnswerPanel
       answer={a.activeAnswer}
       streaming={a.streaming}
+      pipelineStatus={a.pipelineStatus}
       format={prefs.ai.answerFormat}
+      answerMode={prefs.ai.answerMode}
+      responseLength={prefs.ai.responseLength}
       speakingTargetSec={prefs.ai.speakingTargetSec}
       saved={a.activeAnswer ? a.isSaved(a.activeAnswer) : false}
       hasKey={Boolean(a.settings?.hasGeminiKey)}
+      capturingScreen={a.isCapturingScreen}
+      canGenerateAnswer={canGenerateAnswer}
       onFormat={onFormat}
+      onAnswerMode={onAnswerMode}
+      onResponseLength={onResponseLength}
       onSpeakingTarget={(s) => void a.updatePrefs({ ai: { speakingTargetSec: s } })}
       onAction={onAction}
       onSave={onSaveAnswer}
@@ -331,6 +400,8 @@ export default function App() {
       onCancel={a.cancel}
       onDismiss={() => a.selectAnswer(null)}
       onOpenSettings={() => openSettings('ai')}
+      onCaptureScreen={onCaptureAndPreview}
+      onGenerateAnswer={onGenerateNow}
     />
   );
   const askBar = (
@@ -340,7 +411,12 @@ export default function App() {
       onChange={setDraft}
       onAsk={onAsk}
       onCancel={a.cancel}
+      onGenerateAnswer={onGenerateNow}
+      onCaptureScreen={onCaptureAndPreview}
+      onClearContext={onClearAllContext}
       isGenerating={a.isGenerating}
+      capturingScreen={a.isCapturingScreen}
+      canGenerateAnswer={canGenerateAnswer}
       autoAnswer={prefs.ai.autoAnswer}
       onToggleAutoAnswer={(v) => void a.updatePrefs({ ai: { autoAnswer: v } })}
       screenAttached={Boolean(a.activeScreenshot) && cloudShots}
@@ -348,15 +424,8 @@ export default function App() {
       transcriptLines={Math.min(12, finalLines)}
       profileName={profileName}
       onQuickCapture={onQuickCapture}
-      typingMode={a.typingMode}
-      focusShortcut={prefs.shortcuts.focusInput}
-      onEnterTypingMode={() => {
-        setCompactTab('answer');
-        void a.enterTypingMode().then((ok) => {
-          if (ok) requestAnimationFrame(() => askRef.current?.focus());
-        });
-      }}
-      onExitTypingMode={() => void a.exitTypingMode()}
+      isTypingActive={isTypingActive}
+      onTypingStateChange={setIsTypingActive}
     />
   );
   const transcript = (
@@ -424,17 +493,8 @@ export default function App() {
     <div
       className={`app app--${expanded ? 'expanded' : 'compact'}`}
       data-ready={a.ready}
-      onPointerDownCapture={(e) => {
-        if (!a.typingMode && (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
-          const target = e.target as HTMLElement | null;
-          if (target && (target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'range'].includes((target as HTMLInputElement).type)))) {
-            void a.enterTypingMode().then((ok) => {
-              if (ok) requestAnimationFrame(() => target.focus());
-            });
-          }
-        }
-      }}
     >
+      <ResizeHandles expanded={expanded} />
       <TitleBar
         ghost={a.ghost}
         onToggleGhost={toggleGhost}
@@ -450,20 +510,25 @@ export default function App() {
         mode={mode}
         source={source}
         micLabel={a.micLabel}
+        capturingScreen={a.isCapturingScreen}
         onMode={(m: SessionMode) => void a.updatePrefs({ audio: { defaultMode: m } })}
         onSource={(s: SourceKind) => void a.updatePrefs({ audio: { defaultSource: s } })}
         onStart={toggleSession}
         onStop={toggleSession}
         onPause={(paused) => void a.setPaused(paused)}
+        onCaptureScreen={onCaptureAndPreview}
       />
 
-      {isRunning && (
+      {(isRunning || a.pipelineStatus) && (
         <SpeakerStatusBar
           info={a.speakerIntelligence}
+          pipelineStatus={a.pipelineStatus}
+          isGenerating={a.isGenerating}
           onSetRole={(speakerId, role) => void a.setSpeakerRole(speakerId, role)}
           onStartCalibration={(inPerson) => void a.startSpeakerCalibration(inPerson)}
           onFinishCalibration={(id) => void a.finishSpeakerCalibration(id)}
           onSetInPersonMode={(enabled) => void a.setInPersonMode(enabled)}
+          onGenerateAnswer={onGenerateNow}
         />
       )}
 

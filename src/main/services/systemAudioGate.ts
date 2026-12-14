@@ -110,9 +110,18 @@ export class SystemAudioGate {
       return { valid: false, reason };
     }
 
-    if (!request.securityOrigin || !isAppUrl(request.securityOrigin)) {
+    const origin = request.securityOrigin ?? '';
+    const loadedUrl =
+      (reqFrame as { url?: string } | null)?.url ||
+      (typeof mainWindow.webContents?.getURL === 'function' ? mainWindow.webContents.getURL() : '');
+    const isFileOrigin = origin === 'file:///' || origin === 'file://';
+    const originAllowed = isFileOrigin
+      ? !loadedUrl || isAppUrl(loadedUrl)
+      : Boolean(origin) && isAppUrl(origin);
+
+    if (!originAllowed) {
       const reason = `Untrusted security origin: ${request.securityOrigin ?? 'unknown'}`;
-      logDiag('SysAudioDiag:03-GateValidation', 'Validation FAILED', { reason });
+      logDiag('SysAudioDiag:03-GateValidation', 'Validation FAILED', { reason, loadedUrl });
       return { valid: false, reason };
     }
 

@@ -2,7 +2,7 @@ import type { AppError, RawSegment } from '@shared/types';
 import type { TranscriptSource } from './transcriptSource';
 import type { SettingsService } from './settingsService';
 import { createDeepgramSocket, type ISocket } from './deepgramSocket';
-import { DEEPGRAM_LISTEN_URL, parseDeepgramMessage } from './deepgramParser';
+import { buildDeepgramListenUrl, isLikelyNoiseFragment, parseDeepgramMessage } from './deepgramParser';
 
 export interface MicrophoneSourceOptions {
   settingsService: SettingsService;
@@ -135,7 +135,11 @@ export class MicrophoneTranscriptSource implements TranscriptSource {
 
     try {
       const cleanKey = apiKey.trim();
-      const url = DEEPGRAM_LISTEN_URL;
+      const audioPrefs = this.settingsService.getPreferences().audio;
+      const url = buildDeepgramListenUrl({
+        sensitivity: audioPrefs.transcriptionSensitivity,
+        pauseToleranceMs: audioPrefs.pauseToleranceMs,
+      });
 
       const ws = createDeepgramSocket(url, cleanKey);
       this.ws = ws;
@@ -229,7 +233,11 @@ export class MicrophoneTranscriptSource implements TranscriptSource {
     }
     if (parsed.type !== 'results') return;
 
+    const sensitivity = this.settingsService.getPreferences().audio.transcriptionSensitivity;
     for (const chunk of parsed.chunks) {
+      if (chunk.isFinal && isLikelyNoiseFragment(chunk.text, chunk.confidence, sensitivity)) {
+        continue;
+      }
       const speakerId = chunk.diarizedSpeaker !== null ? `mic:${chunk.diarizedSpeaker}` : 'mic:default';
       this.lastSpeakerId = speakerId;
 

@@ -1,4 +1,14 @@
-import { ACCENTS, ANSWER_FORMATS, SESSION_MODES, SOURCE_KINDS, SPEAKING_TARGETS, THEMES } from './types';
+import {
+  ACCENTS,
+  ANSWER_FORMATS,
+  ANSWER_MODES,
+  RESPONSE_LENGTHS,
+  SESSION_MODES,
+  SOURCE_KINDS,
+  SPEAKING_TARGETS,
+  THEMES,
+  TRANSCRIPTION_SENSITIVITIES,
+} from './types';
 import type { Preferences, WindowBounds } from './types';
 
 /** Pure defaults + validation for user preferences. No Node/Electron/DOM imports. */
@@ -6,6 +16,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   appearance: { theme: 'dark', accent: 'violet', textScale: 1, reducedMotion: 'system', stealthCursor: true, decoyCursor: true },
   ai: {
     answerFormat: 'natural',
+    answerMode: 'auto',
+    responseLength: 'balanced',
     speakingTargetSec: 0,
     autoAnswer: true,
     attachScreenToAuto: false,
@@ -19,7 +31,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     quickAsk: 'CommandOrControl+Shift+K',
     captureScreen: 'CommandOrControl+Shift+J',
     quickAction: 'CommandOrControl+Space',
-    focusInput: 'CommandOrControl+Shift+I',
+    focusInput: '',
   },
   layout: {
     expanded: false,
@@ -32,7 +44,14 @@ export const DEFAULT_PREFERENCES: Preferences = {
     expandedBounds: null,
     clickThrough: false,
   },
-  audio: { micDeviceId: null, defaultSource: 'both', defaultMode: 'mock-interview' },
+  audio: {
+    micDeviceId: null,
+    defaultSource: 'both',
+    defaultMode: 'mock-interview',
+    transcriptionSensitivity: 'balanced',
+    pauseToleranceMs: 1400,
+    waitForCandidateCompletion: false,
+  },
 };
 
 export const MAX_CUSTOM_INSTRUCTIONS = 2000;
@@ -108,6 +127,8 @@ export function sanitizePreferences(input: unknown, base: Preferences = DEFAULT_
     },
     ai: {
       answerFormat: oneOf(ai.answerFormat, ANSWER_FORMATS, base.ai.answerFormat),
+      answerMode: oneOf(ai.answerMode, ANSWER_MODES, base.ai.answerMode),
+      responseLength: oneOf(ai.responseLength, RESPONSE_LENGTHS, base.ai.responseLength),
       speakingTargetSec: oneOf(ai.speakingTargetSec, SPEAKING_TARGETS, base.ai.speakingTargetSec as 0),
       autoAnswer: bool(ai.autoAnswer, base.ai.autoAnswer),
       attachScreenToAuto: bool(ai.attachScreenToAuto, base.ai.attachScreenToAuto),
@@ -143,6 +164,13 @@ export function sanitizePreferences(input: unknown, base: Preferences = DEFAULT_
       micDeviceId: mic === null ? null : typeof mic === 'string' && mic.length <= 256 ? mic : base.audio.micDeviceId,
       defaultSource: oneOf(au.defaultSource, SOURCE_KINDS, base.audio.defaultSource),
       defaultMode: oneOf(au.defaultMode, SESSION_MODES, base.audio.defaultMode),
+      transcriptionSensitivity: oneOf(
+        au.transcriptionSensitivity,
+        TRANSCRIPTION_SENSITIVITIES,
+        base.audio.transcriptionSensitivity,
+      ),
+      pauseToleranceMs: Math.round(num(au.pauseToleranceMs, 500, 4000, base.audio.pauseToleranceMs)),
+      waitForCandidateCompletion: bool(au.waitForCandidateCompletion, base.audio.waitForCandidateCompletion),
     },
   };
 }

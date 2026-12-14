@@ -7,6 +7,7 @@ export class ConversationContextManager {
   private primaryLanguage: string | null = null;
   private importantEntities: Map<string, string> = new Map();
   private unresolvedQuestions: string[] = [];
+  private rollingTopics: string[] = [];
 
   reset(): void {
     this.turns = [];
@@ -14,6 +15,7 @@ export class ConversationContextManager {
     this.primaryLanguage = null;
     this.importantEntities.clear();
     this.unresolvedQuestions = [];
+    this.rollingTopics = [];
     logDiag('ContextManager:Reset', 'Conversation context memory reset');
   }
 
@@ -48,6 +50,13 @@ export class ConversationContextManager {
       // If this is a new standalone topic (not a follow up), update topic
       if (!intentMeta.isFollowUp && intentMeta.relevantEntities.length > 0) {
         this.activeTopic = intentMeta.relevantEntities.join(', ');
+      }
+      if (intentMeta.primaryCategory) {
+        const summaryTag = this.activeTopic ? `${intentMeta.primaryCategory}: ${this.activeTopic}` : intentMeta.primaryCategory;
+        if (this.rollingTopics[this.rollingTopics.length - 1] !== summaryTag) {
+          this.rollingTopics.push(summaryTag);
+          if (this.rollingTopics.length > 4) this.rollingTopics.shift();
+        }
       }
 
       // Track entities
@@ -111,18 +120,23 @@ export class ConversationContextManager {
   getContextForPrompt(intentMeta: IntentMetadata): string {
     if (this.turns.length === 0) return '';
 
-    // If it's a follow-up, prioritize the last 2-3 turns strongly
+    // If it's a follow-up, prioritize a compact rolling summary + last 2-3 turns strongly
     if (intentMeta.isFollowUp || intentMeta.requiresPreviousContext) {
       const recent = this.turns.slice(-3);
-      return recent
-        .map((t) => {
-          let str = `${t.speaker === 'system' ? 'Interviewer/Meeting' : 'You'}: ${t.text}`;
-          if (t.aiResponse) {
-            str += `\n[Previous Copilot Answer]: ${t.aiResponse.slice(0, 350)}`;
-          }
-          return str;
-        })
-        .join('\n\n');
+      const summaryHeader =
+        this.rollingTopics.length > 1 ? `[Session trail: ${this.rollingTopics.slice(0, -1).join(' -> ')}]\n\n` : '';
+      return (
+        summaryHeader +
+        recent
+          .map((t) => {
+            let str = `${t.speaker === 'system' ? 'Interviewer/Meeting' : 'You'}: ${t.text}`;
+            if (t.aiResponse) {
+              str += `\n[Previous Copilot Answer]: ${t.aiResponse.slice(0, 320)}`;
+            }
+            return str;
+          })
+          .join('\n\n')
+      );
     }
 
     // If the question is standalone and establishes a completely different topic,

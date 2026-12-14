@@ -1,19 +1,34 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { estimateSpeakingSeconds, formatSpeakingTime } from '@shared/speaking';
-import { ANSWER_FORMAT_LABELS, ANSWER_FORMATS, SPEAKING_TARGETS } from '@shared/types';
-import type { AnswerAction, AnswerFormat, SuggestionItem } from '@shared/types';
-import type { StreamingAnswer } from '../state/useAssistant';
+import {
+  ANSWER_FORMAT_LABELS,
+  ANSWER_FORMATS,
+  ANSWER_MODE_LABELS,
+  ANSWER_MODES,
+  RESPONSE_LENGTH_LABELS,
+  RESPONSE_LENGTHS,
+  SPEAKING_TARGETS,
+} from '@shared/types';
+import type { AnswerAction, AnswerFormat, AnswerMode, ResponseLength, SuggestionItem } from '@shared/types';
+import type { PipelineStatus, StreamingAnswer } from '../state/useAssistant';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 
 interface AnswerPanelProps {
   answer: SuggestionItem | null;
   streaming: StreamingAnswer | null;
+  pipelineStatus?: PipelineStatus | null;
   format: AnswerFormat;
+  answerMode: AnswerMode;
+  responseLength: ResponseLength;
   speakingTargetSec: number;
   saved: boolean;
   hasKey: boolean;
+  capturingScreen?: boolean;
+  canGenerateAnswer?: boolean;
   onFormat: (format: AnswerFormat) => void;
+  onAnswerMode: (mode: AnswerMode) => void;
+  onResponseLength: (length: ResponseLength) => void;
   onSpeakingTarget: (seconds: number) => void;
   onAction: (answer: SuggestionItem, action: AnswerAction) => void;
   onSave: (answer: SuggestionItem) => void;
@@ -21,6 +36,8 @@ interface AnswerPanelProps {
   onCancel: () => void;
   onDismiss: () => void;
   onOpenSettings: () => void;
+  onCaptureScreen: () => void;
+  onGenerateAnswer?: () => void;
 }
 
 const REFINE: Array<{ action: AnswerAction; label: string; hint: string }> = [
@@ -43,7 +60,7 @@ function FormatControl({ format, onFormat, disabled }: { format: AnswerFormat; o
 }
 
 export const AnswerPanel = memo(function AnswerPanel(props: AnswerPanelProps) {
-  const { answer, streaming, format, speakingTargetSec, saved, hasKey } = props;
+  const { answer, streaming, pipelineStatus, format, answerMode, responseLength, speakingTargetSec, saved, hasKey } = props;
   const [copied, setCopied] = useState(false);
   const body = useRef<HTMLDivElement>(null);
 
@@ -71,6 +88,38 @@ export const AnswerPanel = memo(function AnswerPanel(props: AnswerPanelProps) {
 
   const controls = (
     <div className="answer__controls">
+      <label className="field field--inline" title="Domain intelligence mode">
+        <span className="sr-only">Answer mode</span>
+        <select
+          className="select select--sm"
+          value={answerMode}
+          disabled={Boolean(streaming)}
+          onChange={(e) => props.onAnswerMode(e.target.value as AnswerMode)}
+          aria-label="Answer mode"
+        >
+          {ANSWER_MODES.map((m) => (
+            <option key={m} value={m}>
+              {ANSWER_MODE_LABELS[m]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field field--inline" title="Response length preference">
+        <span className="sr-only">Response length</span>
+        <select
+          className="select select--sm"
+          value={responseLength}
+          disabled={Boolean(streaming)}
+          onChange={(e) => props.onResponseLength(e.target.value as ResponseLength)}
+          aria-label="Response length"
+        >
+          {RESPONSE_LENGTHS.map((l) => (
+            <option key={l} value={l}>
+              {RESPONSE_LENGTH_LABELS[l]}
+            </option>
+          ))}
+        </select>
+      </label>
       <FormatControl format={format} onFormat={props.onFormat} disabled={Boolean(streaming)} />
       <label className="field field--inline answer__speak" title="Speaking practice: size answers to a spoken duration">
         <Icon name="clock" size={14} />
@@ -87,12 +136,19 @@ export const AnswerPanel = memo(function AnswerPanel(props: AnswerPanelProps) {
   );
 
   if (streaming) {
+    const stageText =
+      pipelineStatus?.stage === 'verifying_calculation'
+        ? 'Verifying calculation'
+        : pipelineStatus?.stage === 'analysing_question'
+          ? 'Analysing question'
+          : 'Generating';
     return (
       <section className="answer answer--streaming" aria-label="AI answer" aria-busy="true">
         <header className="answer__head">
           <div className="answer__eyebrow">
             <span className="spinner" aria-hidden="true" />
-            Generating
+            <span>{stageText}</span>
+            {pipelineStatus?.category && <span className="chip chip--quiet">{pipelineStatus.category}</span>}
           </div>
           <p className="answer__question">{streaming.question}</p>
         </header>
@@ -121,14 +177,31 @@ export const AnswerPanel = memo(function AnswerPanel(props: AnswerPanelProps) {
           <h2 className="empty__title">{hasKey ? 'Ask anything, or start a session' : 'Connect Gemini to get answers'}</h2>
           <p className="empty__text">
             {hasKey
-              ? 'Answers appear here. During a session GigaAgent listens for questions and drafts a response you can refine.'
+              ? 'Answers adapt across technical, aptitude, logical reasoning, HR, critical thinking, and screen questions.'
               : 'Add your Gemini API key to generate answers. Without it, sessions still transcribe and show local tips.'}
           </p>
-          {!hasKey && (
-            <button type="button" className="btn btn--primary" onClick={props.onOpenSettings}>
-              Open AI settings
+          <div className="row row--wrap" style={{ justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={props.onCaptureScreen}
+              disabled={props.capturingScreen}
+            >
+              {props.capturingScreen ? <span className="spinner" aria-hidden="true" /> : <Icon name="screen" size={14} />}
+              Capture Screen
             </button>
-          )}
+            {props.canGenerateAnswer && props.onGenerateAnswer && (
+              <button type="button" className="btn" onClick={props.onGenerateAnswer}>
+                <Icon name="sparkles" size={14} />
+                Generate Answer
+              </button>
+            )}
+            {!hasKey && (
+              <button type="button" className="btn" onClick={props.onOpenSettings}>
+                Open AI settings
+              </button>
+            )}
+          </div>
         </div>
         <footer className="answer__foot">{controls}</footer>
       </section>
@@ -146,9 +219,17 @@ export const AnswerPanel = memo(function AnswerPanel(props: AnswerPanelProps) {
             <Icon name="close" size={14} />
           </button>
         </div>
-        {answer.question && answer.question !== answer.title && <p className="answer__question">{answer.question}</p>}
+        {answer.question && (
+          <p className="answer__question">
+            <span className="answer__qbadge">{answer.category || 'Question'}</span>
+            {answer.question}
+          </p>
+        )}
         <ul className="chips" aria-label="Answer details">
+          {answer.category && <li className="chip chip--accent">{answer.category}</li>}
           {isLocalTip && <li className="chip chip--warn">Local tip · not AI-generated</li>}
+          {answer.mathVerified && <li className="chip chip--ok">Calculation verified</li>}
+          {answer.responseLength && <li className="chip">{RESPONSE_LENGTH_LABELS[answer.responseLength]}</li>}
           {answer.answerFormat && <li className="chip">{ANSWER_FORMAT_LABELS[answer.answerFormat]}</li>}
           {speakSeconds > 0 && (
             <li className="chip" title="Estimated at about 140 words per minute; code is excluded">
