@@ -465,7 +465,7 @@ export interface ExportSessionRequest {
   includeSaved?: boolean;
 }
 
-export type ShortcutAction = 'quick-ask' | 'capture-screen';
+export type ShortcutAction = 'quick-ask' | 'capture-screen' | 'toggle-answer-view';
 export type QuickActionCommand = 'ask-ai' | 'capture-screen' | 'toggle-voice' | 'confirm-screen' | 'discard-screen' | 'cancel';
 export type WindowMode = 'compact' | 'expanded';
 

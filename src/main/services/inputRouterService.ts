@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { logDiag } from './diagnosticsLogger';
 
-function getElectronRuntime(): { app?: Electron.App; clipboard?: Electron.Clipboard } {
+function getElectronRuntime(): { app?: Electron.App; clipboard?: Electron.Clipboard; screen?: Electron.Screen } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const electron = require('electron') as { app?: Electron.App; clipboard?: Electron.Clipboard };
@@ -87,8 +87,9 @@ export class InputRouterService {
   private enabled = false;
   private started = false;
   private initialized = false;
+  private answerShortcutTimer: ReturnType<typeof setInterval> | undefined;
   private readonly stateListeners = new Set<(enabled: boolean) => void>();
-  private readonly runtime: { app?: Pick<Electron.App, 'on'>; clipboard?: Pick<Electron.Clipboard, 'readText'> };
+  private readonly runtime: { app?: Pick<Electron.App, 'on'>; clipboard?: Pick<Electron.Clipboard, 'readText'>; screen?: Pick<Electron.Screen, 'getCursorScreenPoint'> };
 
   constructor(
     addon?: NativeInputAddon | null,
@@ -98,7 +99,7 @@ export class InputRouterService {
     this.runtime = runtime ?? getElectronRuntime();
   }
 
-  init(win: BrowserWindow): void {
+  init(win: BrowserWindow, onAnswerViewShortcut?: () => void): void {
     this.win = win;
     if (!this.addon) {
       this.addon = loadNativeAddon();
@@ -117,6 +118,7 @@ export class InputRouterService {
 
     if (!this.initialized) {
       this.initialized = true;
+      if (onAnswerViewShortcut) this.watchAnswerShortcut(win, onAnswerViewShortcut);
       win.on('hide', () => this.setEnabled(false));
       win.on('minimize', () => this.setEnabled(false));
       win.on('closed', () => {
@@ -165,12 +167,49 @@ export class InputRouterService {
   }
 
   stop(): void {
+    clearInterval(this.answerShortcutTimer);
     this.setEnabled(false);
     if (this.started && this.addon) {
       try {
         this.addon.stopInputRouter();
       } catch {}
       this.started = false;
+    }
+  }
+
+  private watchAnswerShortcut(win: BrowserWindow, onPress: () => void): void {
+    const screen = this.runtime.screen;
+    if (process.platform !== 'win32' || !screen) return;
+
+    try {
+      const user32 = require('koffi').load('user32.dll');
+      const keyState = user32.func('short __stdcall GetAsyncKeyState(int vKey)') as (key: number) => number;
+      const down = (key: number): boolean => (keyState(key) & 0x8000) !== 0;
+      let wasDown: boolean | undefined;
+
+      // The overlay never takes OS keyboard focus. Observe only the two 3 keys
+      // while the pointer is over GigaAgent, without intercepting system typing.
+      this.answerShortcutTimer = setInterval(() => {
+        if (win.isDestroyed()) {
+          clearInterval(this.answerShortcutTimer);
+          return;
+        }
+        if (this.enabled || !win.isVisible() || win.isMinimized()) {
+          wasDown = undefined;
+          return;
+        }
+        const { x, y } = screen.getCursorScreenPoint();
+        const bounds = win.getBounds();
+        if (x < bounds.x || y < bounds.y || x >= bounds.x + bounds.width || y >= bounds.y + bounds.height) {
+          wasDown = undefined;
+          return;
+        }
+        const held = down(0x33) || down(0x63);
+        if (held && wasDown === false && ![0x10, 0x11, 0x12, 0x5b, 0x5c].some(down)) onPress();
+        wasDown = held;
+      }, 20);
+    } catch {
+      // The on-screen view toggle still works without the optional Windows shortcut.
     }
   }
 

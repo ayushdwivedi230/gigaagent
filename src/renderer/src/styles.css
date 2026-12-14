@@ -368,7 +368,7 @@ button.card:hover { border-color: var(--border-strong); background: var(--surfac
 .answer-status__recording { color: var(--danger); font-weight: 650; }
 .answer-status__controls { margin-inline-start: auto; }
 .answer-focus { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; background: var(--surface); }
-.answer-reader { display: grid; grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-width: 0; min-height: 0; }
+.answer-reader { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-width: 0; min-height: 0; }
 .answer-reader__viewport { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .answer-reader__question, .answer-reader__response { padding-inline: clamp(1rem, 5cqi, 4rem); }
 .answer-reader__question { padding-block: clamp(0.65rem, 2cqi, 1.55rem) 0.75rem; border-bottom: 1px solid var(--border); }

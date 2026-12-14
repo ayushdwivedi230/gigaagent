@@ -401,7 +401,7 @@ if (!app.requestSingleInstanceLock()) {
     attachBrowserWindowFocusProtection(focusProtectionService, win, {
       keepOnTop: prefs.layout.alwaysOnTop,
     });
-    inputRouterService.init(win);
+    inputRouterService.init(win, () => service?.emitEvent({ type: 'shortcut', action: 'toggle-answer-view' }));
     let surfacedInitial = false;
     win.once('ready-to-show', () => {
       surfacedInitial = true;

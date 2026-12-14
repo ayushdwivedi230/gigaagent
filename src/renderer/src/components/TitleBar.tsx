@@ -12,12 +12,14 @@ interface TitleBarProps {
   windowMode: WindowMode;
   onToggleWindowMode: () => void;
   onOpenSettings: () => void;
+  answerFocused: boolean;
+  onToggleAnswerView?: () => void;
   onHide: () => void;
   onMinimize: () => void;
   onExit: () => void;
 }
 
-export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMode, onToggleWindowMode, onOpenSettings, onHide, onMinimize, onExit }: TitleBarProps) {
+export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMode, onToggleWindowMode, onOpenSettings, answerFocused, onToggleAnswerView, onHide, onMinimize, onExit }: TitleBarProps) {
   const state: GhostState = ghost?.state ?? (ghost?.enabled ? 'active' : 'off');
   const unavailable = state === 'unsupported' || !ghost;
   const expanded = windowMode === 'expanded';
@@ -67,6 +69,18 @@ export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMod
         <h1 className="titlebar__name">GigaAgent</h1>
       </div>
       <div className="titlebar__actions">
+        {onToggleAnswerView && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onToggleAnswerView}
+            aria-label={answerFocused ? 'Show workspace' : 'Focus answer'}
+            aria-keyshortcuts="3"
+            title={answerFocused ? 'Show workspace (3)' : 'Focus answer (3)'}
+          >
+            <Icon name={answerFocused ? 'panelLeft' : 'sparkles'} size={15} />
+          </button>
+        )}
         <button
           type="button"
           className={`ghost-pill ghost-pill--${state}`}

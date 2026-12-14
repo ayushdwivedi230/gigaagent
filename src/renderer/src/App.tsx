@@ -76,7 +76,9 @@ export default function App() {
   const [isTypingActive, setIsTypingActive] = useState(false);
   const [answerTranscriptOpen, setAnswerTranscriptOpen] = useState(false);
   const moreRef = useRef<HTMLDetailsElement>(null);
-  const answerFocused = Boolean(a.activeAnswer || a.streaming) && !a.pendingScreenshot;
+  const [workspaceAnswer, setWorkspaceAnswer] = useState<string>();
+  const answerIdentity = a.streaming?.requestId ?? a.activeAnswer?.requestId ?? a.activeAnswer?.id;
+  const answerFocused = Boolean(answerIdentity && workspaceAnswer !== answerIdentity) && !a.pendingScreenshot;
   const answerRequest = a.streaming?.requestId;
   const answerId = a.activeAnswer?.id;
 
@@ -84,6 +86,12 @@ export default function App() {
     setAnswerTranscriptOpen(false);
   }, [answerRequest, answerId]);
   const askRef = useRef<HTMLElement>(null);
+
+  const toggleAnswerView = useCallback(() => {
+    if (!answerIdentity || a.pendingScreenshot || settingsOpen || isTypingActive) return;
+    setAnswerTranscriptOpen(false);
+    setWorkspaceAnswer((current) => current === answerIdentity ? undefined : answerIdentity);
+  }, [answerIdentity, a.pendingScreenshot, settingsOpen, isTypingActive]);
 
   // ── Smart Click-Through & Cursor Passthrough ─────────────────────────────
   useMousePassthrough({
@@ -143,7 +151,13 @@ export default function App() {
     const onKey = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
-      if (mod && !e.shiftKey && key === 'k') {
+      if (key === '3' && !mod && !e.altKey && !e.shiftKey && !e.repeat && answerIdentity
+        && !(e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) {
+        if (!isTypingActive && !settingsOpen && !a.pendingScreenshot) {
+          e.preventDefault();
+          toggleAnswerView();
+        }
+      } else if (mod && !e.shiftKey && key === 'k') {
         e.preventDefault();
         focusAsk();
       } else if (mod && !e.shiftKey && key === 'e') {
@@ -167,7 +181,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [a.cancel, a.isGenerating, focusAsk, isTypingActive, openSettings, settingsOpen, toggleGhost, toggleSession, toggleWindow]);
+  }, [a.cancel, a.isGenerating, a.pendingScreenshot, answerIdentity, focusAsk, isTypingActive, openSettings, settingsOpen, toggleAnswerView, toggleGhost, toggleSession, toggleWindow]);
 
   // Clicking anywhere outside AskBar disables non-activating keyboard routing immediately.
   useEffect(() => {
@@ -185,7 +199,8 @@ export default function App() {
   // ── Global shortcuts relayed from the main process ───────────────────────
   useEffect(() => {
     if (!a.shortcut) return;
-    if (a.shortcut.action === 'quick-ask') focusAsk();
+    if (a.shortcut.action === 'toggle-answer-view') toggleAnswerView();
+    else if (a.shortcut.action === 'quick-ask') focusAsk();
     else {
       setCompactTab('context');
       setRightTab('screen');
@@ -425,7 +440,7 @@ export default function App() {
       canGenerateAnswer={canGenerateAnswer}
       transcriptOpen={answerTranscriptOpen}
       moreRef={moreRef}
-      composer={askBar}
+      composer={answerFocused ? askBar : null}
       onToggleTranscript={() => {
         if (moreRef.current) moreRef.current.open = false;
         setAnswerTranscriptOpen((open) => !open);
@@ -517,6 +532,8 @@ export default function App() {
         windowMode={a.windowMode}
         onToggleWindowMode={toggleWindow}
         onOpenSettings={() => openSettings()}
+        answerFocused={answerFocused}
+        onToggleAnswerView={answerIdentity && !a.pendingScreenshot ? toggleAnswerView : undefined}
         onHide={() => winApi?.window.hide()}
         onMinimize={() => winApi?.window.minimize()}
         onExit={() => winApi?.window.exit()}
