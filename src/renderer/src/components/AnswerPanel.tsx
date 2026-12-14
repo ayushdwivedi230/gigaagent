@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { estimateSpeakingSeconds, formatSpeakingTime } from '@shared/speaking';
 import {
   ANSWER_FORMAT_LABELS,
@@ -10,14 +11,13 @@ import {
   SPEAKING_TARGETS,
 } from '@shared/types';
 import type { AnswerAction, AnswerFormat, AnswerMode, ResponseLength, SuggestionItem } from '@shared/types';
-import type { PipelineStatus, StreamingAnswer } from '../state/useAssistant';
+import type { StreamingAnswer } from '../state/useAssistant';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 
 interface AnswerPanelProps {
   answer: SuggestionItem | null;
   streaming: StreamingAnswer | null;
-  pipelineStatus?: PipelineStatus | null;
   format: AnswerFormat;
   answerMode: AnswerMode;
   responseLength: ResponseLength;
@@ -26,6 +26,10 @@ interface AnswerPanelProps {
   hasKey: boolean;
   capturingScreen?: boolean;
   canGenerateAnswer?: boolean;
+  transcriptOpen: boolean;
+  moreRef: RefObject<HTMLDetailsElement>;
+  composer: ReactNode;
+  onToggleTranscript: () => void;
   onFormat: (format: AnswerFormat) => void;
   onAnswerMode: (mode: AnswerMode) => void;
   onResponseLength: (length: ResponseLength) => void;
@@ -40,265 +44,180 @@ interface AnswerPanelProps {
   onGenerateAnswer?: () => void;
 }
 
-const REFINE: Array<{ action: AnswerAction; label: string; hint: string }> = [
-  { action: 'simplify', label: 'Simplify', hint: 'Rewrite in simpler language' },
-  { action: 'expand', label: 'Expand', hint: 'Add more depth' },
-  { action: 'example', label: 'Example', hint: 'Give a concrete example' },
-  { action: 'rephrase', label: 'Rephrase', hint: 'Explain it a different way' },
-];
-
-function FormatControl({ format, onFormat, disabled }: { format: AnswerFormat; onFormat: (f: AnswerFormat) => void; disabled: boolean }) {
-  return (
-    <div className="segmented" role="radiogroup" aria-label="Answer format">
-      {ANSWER_FORMATS.map((f) => (
-        <button key={f} type="button" role="radio" aria-checked={format === f} className="segmented__item" disabled={disabled} onClick={() => format !== f && onFormat(f)}>
-          {ANSWER_FORMAT_LABELS[f]}
-        </button>
-      ))}
-    </div>
-  );
-}
+const REFINE = [
+  ['simplify', 'Simplify'],
+  ['expand', 'Expand'],
+  ['example', 'Give an example'],
+  ['rephrase', 'Rephrase'],
+] as const;
 
 export const AnswerPanel = memo(function AnswerPanel(props: AnswerPanelProps) {
-  const { answer, streaming, pipelineStatus, format, answerMode, responseLength, speakingTargetSec, saved, hasKey } = props;
+  const { answer, streaming, moreRef, hasKey, saved } = props;
   const [copied, setCopied] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLElement>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>();
+  const requestId = streaming?.requestId;
+  const lastRequest = useRef<string>();
+  const question = streaming?.question || answer?.question || answer?.title;
+  const content = streaming ? streaming.text : answer?.content;
+  const completed = streaming ? null : answer;
+  const canRevise = completed !== null && completed.source !== 'heuristic';
 
-  // Keep the newest streamed text in view unless the reader scrolled up.
   useEffect(() => {
-    const el = body.current;
-    if (!el || !streaming) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) el.scrollTop = el.scrollHeight;
-  }, [streaming?.text, streaming]);
-  useEffect(() => {
-    if (body.current) body.current.scrollTop = 0;
+    const finishedStreaming = !requestId && lastRequest.current;
+    if (!finishedStreaming && viewport.current) viewport.current.scrollTop = 0;
+    lastRequest.current = requestId;
     setCopied(false);
-  }, [answer?.id]);
+    if (moreRef.current) moreRef.current.open = false;
+    return () => clearTimeout(copyTimer.current);
+  }, [answer?.id, requestId, moreRef]);
 
   const copy = async (): Promise<void> => {
-    if (!answer) return;
+    if (!content) return;
     try {
-      await navigator.clipboard.writeText(answer.content);
+      await navigator.clipboard.writeText(content);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 1600);
     } catch {
       setCopied(false);
     }
   };
 
-  const controls = (
-    <div className="answer__controls">
-      <label className="field field--inline" title="Domain intelligence mode">
-        <span className="sr-only">Answer mode</span>
-        <select
-          className="select select--sm"
-          value={answerMode}
-          disabled={Boolean(streaming)}
-          onChange={(e) => props.onAnswerMode(e.target.value as AnswerMode)}
-          aria-label="Answer mode"
-        >
-          {ANSWER_MODES.map((m) => (
-            <option key={m} value={m}>
-              {ANSWER_MODE_LABELS[m]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field field--inline" title="Response length preference">
-        <span className="sr-only">Response length</span>
-        <select
-          className="select select--sm"
-          value={responseLength}
-          disabled={Boolean(streaming)}
-          onChange={(e) => props.onResponseLength(e.target.value as ResponseLength)}
-          aria-label="Response length"
-        >
-          {RESPONSE_LENGTHS.map((l) => (
-            <option key={l} value={l}>
-              {RESPONSE_LENGTH_LABELS[l]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <FormatControl format={format} onFormat={props.onFormat} disabled={Boolean(streaming)} />
-      <label className="field field--inline answer__speak" title="Speaking practice: size answers to a spoken duration">
-        <Icon name="clock" size={14} />
-        <span className="sr-only">Speaking practice duration</span>
-        <select className="select select--sm" value={speakingTargetSec} onChange={(e) => props.onSpeakingTarget(Number(e.target.value))}>
-          {SPEAKING_TARGETS.map((s) => (
-            <option key={s} value={s}>
-              {s === 0 ? 'No limit' : `${s} sec`}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
-  );
-
-  if (streaming) {
-    const stageText =
-      pipelineStatus?.stage === 'verifying_calculation'
-        ? 'Verifying calculation'
-        : pipelineStatus?.stage === 'analysing_question'
-          ? 'Analysing question'
-          : 'Generating';
-    return (
-      <section className="answer answer--streaming" aria-label="AI answer" aria-busy="true">
-        <header className="answer__head">
-          <div className="answer__eyebrow">
-            <span className="spinner" aria-hidden="true" />
-            <span>{stageText}</span>
-            {pipelineStatus?.category && <span className="chip chip--quiet">{pipelineStatus.category}</span>}
-          </div>
-          <p className="answer__question">{streaming.question}</p>
-        </header>
-        {/* Streamed text is intentionally not a live region: screen readers get one "Answer ready" announcement instead. */}
-        <div className="answer__body" ref={body} aria-live="off">
-          {streaming.text ? <Markdown source={streaming.text} /> : <div className="skeleton" aria-hidden="true"><span /><span /><span /></div>}
-        </div>
-        <footer className="answer__foot">
-          {controls}
-          <button type="button" className="btn btn--sm" onClick={props.onCancel} title="Stop generating (Esc)">
-            <Icon name="stop" size={13} filled />
-            Stop
-          </button>
-        </footer>
-      </section>
-    );
-  }
-
-  if (!answer) {
+  if (!streaming && !answer) {
     return (
       <section className="answer answer--empty" aria-label="AI answer">
         <div className="empty">
-          <div className="empty__art" aria-hidden="true">
-            <Icon name="sparkles" size={22} />
-          </div>
+          <div className="empty__art" aria-hidden="true"><Icon name="sparkles" size={22} /></div>
           <h2 className="empty__title">{hasKey ? 'Ask anything, or start a session' : 'Connect Gemini to get answers'}</h2>
           <p className="empty__text">
-            {hasKey
-              ? 'Answers adapt across technical, aptitude, logical reasoning, HR, critical thinking, and screen questions.'
-              : 'Add your Gemini API key to generate answers. Without it, sessions still transcribe and show local tips.'}
+            {hasKey ? 'Ask a question or generate an answer from the transcript.' : 'Add your Gemini API key to generate answers.'}
           </p>
           <div className="row row--wrap" style={{ justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={props.onCaptureScreen}
-              disabled={props.capturingScreen}
-            >
+            <button type="button" className="btn btn--primary" onClick={props.onCaptureScreen} disabled={props.capturingScreen}>
               {props.capturingScreen ? <span className="spinner" aria-hidden="true" /> : <Icon name="screen" size={14} />}
               Capture Screen
             </button>
-            {props.canGenerateAnswer && props.onGenerateAnswer && (
-              <button type="button" className="btn" onClick={props.onGenerateAnswer}>
-                <Icon name="sparkles" size={14} />
-                Generate Answer
-              </button>
-            )}
-            {!hasKey && (
-              <button type="button" className="btn" onClick={props.onOpenSettings}>
-                Open AI settings
-              </button>
-            )}
+            {props.canGenerateAnswer && <button type="button" className="btn" onClick={props.onGenerateAnswer}>Generate Answer</button>}
+            {!hasKey && <button type="button" className="btn" onClick={props.onOpenSettings}>Open AI settings</button>}
           </div>
         </div>
-        <footer className="answer__foot">{controls}</footer>
       </section>
     );
   }
 
-  const speakSeconds = estimateSpeakingSeconds(answer.content);
-  const isLocalTip = answer.source === 'heuristic';
   return (
-    <section className="answer" aria-label="AI answer">
-      <header className="answer__head">
-        <div className="answer__titlerow">
-          <h2 className="answer__title">{answer.title}</h2>
-          <button type="button" className="icon-btn icon-btn--sm" onClick={props.onDismiss} aria-label="Clear this answer" title="Clear">
-            <Icon name="close" size={14} />
-          </button>
+    <section className="answer-reader" aria-label="AI answer" aria-busy={Boolean(streaming)}>
+      <article className="answer-reader__viewport" ref={viewport} tabIndex={0} aria-label="Question and answer">
+        <header className="answer-reader__question">
+          <span>Question</span>
+          <h1>{question}</h1>
+        </header>
+        <div className="answer-reader__response">
+          {content ? <Markdown source={content} /> : <div className="skeleton" aria-hidden="true"><span /><span /><span /></div>}
         </div>
-        {answer.question && (
-          <p className="answer__question">
-            <span className="answer__qbadge">{answer.category || 'Question'}</span>
-            {answer.question}
-          </p>
-        )}
-        <ul className="chips" aria-label="Answer details">
-          {answer.category && <li className="chip chip--accent">{answer.category}</li>}
-          {isLocalTip && <li className="chip chip--warn">Local tip · not AI-generated</li>}
-          {answer.mathVerified && <li className="chip chip--ok">Calculation verified</li>}
-          {answer.responseLength && <li className="chip">{RESPONSE_LENGTH_LABELS[answer.responseLength]}</li>}
-          {answer.answerFormat && <li className="chip">{ANSWER_FORMAT_LABELS[answer.answerFormat]}</li>}
-          {speakSeconds > 0 && (
-            <li className="chip" title="Estimated at about 140 words per minute; code is excluded">
-              <Icon name="clock" size={12} />
-              {formatSpeakingTime(speakSeconds)} to say
-            </li>
-          )}
-          {answer.hasVisualContext && (
-            <li className="chip chip--accent" title="A screenshot you confirmed was sent with this question">
-              <Icon name="screen" size={12} />
-              Used screen context
-            </li>
-          )}
-          {answer.modelUsed && <li className="chip chip--quiet">{answer.modelUsed}</li>}
-        </ul>
-      </header>
-      <div className="answer__body" ref={body} tabIndex={0}>
-        <Markdown source={answer.content} />
-        {answer.followUpSuggestions && answer.followUpSuggestions.length > 0 && (
-          <div className="followups">
-            <h3 className="followups__title">Follow up</h3>
-            {answer.followUpSuggestions.map((q) => (
-              <button key={q} type="button" className="followup" onClick={() => props.onFollowUp(q)}>
-                <Icon name="chevronRight" size={13} />
-                {q}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-      <footer className="answer__foot">
-        <div className="answer__actions" role="toolbar" aria-label="Answer actions">
-          <button type="button" className="btn btn--sm" onClick={() => void copy()}>
-            <Icon name={copied ? 'check' : 'copy'} size={13} />
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-          <button type="button" className="btn btn--sm" onClick={() => props.onSave(answer)} aria-pressed={saved} disabled={saved} title={saved ? 'Already in your library' : 'Save to library'}>
-            <Icon name="bookmark" size={13} filled={saved} />
-            {saved ? 'Saved' : 'Save'}
-          </button>
-          {!isLocalTip && (
-            <>
-              <button type="button" className="btn btn--sm" onClick={() => props.onAction(answer, 'regenerate')} title="Generate a fresh answer">
-                <Icon name="refresh" size={13} />
-                Regenerate
-              </button>
-              <label className="field field--inline answer__refine">
-                <span className="sr-only">Refine this answer</span>
-                <select
-                  className="select select--sm"
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value) props.onAction(answer, e.target.value as AnswerAction);
-                  }}
-                  title="Refine this answer"
-                >
-                  <option value="">Refine…</option>
-                  {REFINE.map((r) => (
-                    <option key={r.action} value={r.action}>
-                      {r.label} — {r.hint.toLowerCase()}
-                    </option>
-                  ))}
+      </article>
+
+      <footer className="answer-reader__toolbar" role="group" aria-label="Answer actions">
+        <button type="button" className="btn btn--sm btn--ghost" disabled={!content} onClick={() => void copy()}>
+          <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy'}
+        </button>
+        <button type="button" className="btn btn--sm btn--ghost" disabled={!canRevise} onClick={() => completed && props.onAction(completed, 'regenerate')}>
+          <Icon name="refresh" size={14} />Regenerate
+        </button>
+        <button type="button" className="btn btn--sm btn--ghost" aria-expanded={props.transcriptOpen} aria-controls={props.transcriptOpen ? 'answer-transcript' : undefined} onClick={props.onToggleTranscript}>
+          <Icon name="transcript" size={14} />Transcript
+        </button>
+        <details className="answer-more" ref={moreRef} onKeyDown={(event) => {
+          if (event.key === 'Escape' && event.currentTarget.open) {
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector('summary')?.focus();
+          }
+        }}>
+          <summary className="btn btn--sm btn--ghost">More <Icon name="chevronDown" size={13} /></summary>
+          <div className="answer-more__content" role="region" aria-label="More answer options">
+            {props.composer}
+            <div className="answer-more__actions">
+              {streaming ? (
+                <button type="button" className="btn btn--sm" onClick={props.onCancel}>Stop generating</button>
+              ) : completed && (
+                <>
+                  <button type="button" className="btn btn--sm" onClick={props.onDismiss}>Close answer</button>
+                  <button type="button" className="btn btn--sm" onClick={() => props.onSave(completed)} disabled={saved}>{saved ? 'Saved' : 'Save to library'}</button>
+                </>
+              )}
+            </div>
+            <fieldset className="answer-more__settings" disabled={Boolean(streaming)}>
+              <legend>Response settings</legend>
+              <label className="field">
+                Answer mode
+                <select className="select select--sm" value={props.answerMode} onChange={(event) => props.onAnswerMode(event.target.value as AnswerMode)}>
+                  {ANSWER_MODES.map((mode) => <option key={mode} value={mode}>{ANSWER_MODE_LABELS[mode]}</option>)}
                 </select>
               </label>
-            </>
-          )}
-        </div>
-        {controls}
+              <label className="field">
+                Response length
+                <select className="select select--sm" value={props.responseLength} onChange={(event) => props.onResponseLength(event.target.value as ResponseLength)}>
+                  {RESPONSE_LENGTHS.map((length) => <option key={length} value={length}>{RESPONSE_LENGTH_LABELS[length]}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                Answer format
+                <select className="select select--sm" value={props.format} onChange={(event) => props.onFormat(event.target.value as AnswerFormat)}>
+                  {ANSWER_FORMATS.map((format) => <option key={format} value={format}>{ANSWER_FORMAT_LABELS[format]}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                Speaking duration
+                <select className="select select--sm" value={props.speakingTargetSec} onChange={(event) => props.onSpeakingTarget(Number(event.target.value))}>
+                  {SPEAKING_TARGETS.map((seconds) => <option key={seconds} value={seconds}>{seconds ? `${seconds} sec` : 'No limit'}</option>)}
+                </select>
+              </label>
+              {canRevise && (
+                <label className="field">
+                  Refine this answer
+                  <select className="select select--sm" value="" onChange={(event) => {
+                    const action = REFINE.find(([value]) => value === event.target.value)?.[0];
+                    if (action) props.onAction(completed, action);
+                  }}>
+                    <option value="">Choose a refinement</option>
+                    {REFINE.map(([action, label]) => <option key={action} value={action}>{label}</option>)}
+                  </select>
+                </label>
+              )}
+            </fieldset>
+            {completed && <AnswerDetails answer={completed} onFollowUp={props.onFollowUp} />}
+          </div>
+        </details>
       </footer>
     </section>
   );
 });
+
+function AnswerDetails({ answer, onFollowUp }: { answer: SuggestionItem; onFollowUp: (question: string) => void }) {
+  const speakingTime = estimateSpeakingSeconds(answer.content);
+  return (
+    <>
+      <ul className="chips" aria-label="Answer details">
+        {answer.category && <li className="chip">{answer.category}</li>}
+        {answer.modelUsed && <li className="chip">{answer.modelUsed}</li>}
+        {answer.mathVerified && <li className="chip">Calculation verified</li>}
+        {answer.responseLength && <li className="chip">{RESPONSE_LENGTH_LABELS[answer.responseLength]}</li>}
+        {answer.answerFormat && <li className="chip">{ANSWER_FORMAT_LABELS[answer.answerFormat]}</li>}
+        {speakingTime > 0 && <li className="chip">{formatSpeakingTime(speakingTime)} to say</li>}
+        {answer.hasVisualContext && <li className="chip">Used screen context</li>}
+      </ul>
+      {Boolean(answer.followUpSuggestions?.length) && (
+        <div className="followups">
+          <h3 className="followups__title">Follow up</h3>
+          {answer.followUpSuggestions?.map((question) => (
+            <button key={question} type="button" className="followup" onClick={() => onFollowUp(question)}>
+              <Icon name="chevronRight" size={13} />{question}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

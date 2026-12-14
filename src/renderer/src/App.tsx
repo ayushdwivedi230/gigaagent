@@ -74,6 +74,15 @@ export default function App() {
   const [leftWidth, setLeftWidth] = useState(prefs.layout.leftWidth);
   const [rightWidth, setRightWidth] = useState(prefs.layout.rightWidth);
   const [isTypingActive, setIsTypingActive] = useState(false);
+  const [answerTranscriptOpen, setAnswerTranscriptOpen] = useState(false);
+  const moreRef = useRef<HTMLDetailsElement>(null);
+  const answerFocused = Boolean(a.activeAnswer || a.streaming) && !a.pendingScreenshot;
+  const answerRequest = a.streaming?.requestId;
+  const answerId = a.activeAnswer?.id;
+
+  useEffect(() => {
+    setAnswerTranscriptOpen(false);
+  }, [answerRequest, answerId]);
   const askRef = useRef<HTMLElement>(null);
 
   // ── Smart Click-Through & Cursor Passthrough ─────────────────────────────
@@ -109,6 +118,7 @@ export default function App() {
 
   const focusAsk = useCallback(() => {
     setCompactTab('answer');
+    if (moreRef.current) moreRef.current.open = true;
     void winApi?.inputRouter?.setEnabled(true);
   }, []);
 
@@ -377,33 +387,6 @@ export default function App() {
       finalLines > 0,
   );
 
-  const answerPanel = (
-    <AnswerPanel
-      answer={a.activeAnswer}
-      streaming={a.streaming}
-      pipelineStatus={a.pipelineStatus}
-      format={prefs.ai.answerFormat}
-      answerMode={prefs.ai.answerMode}
-      responseLength={prefs.ai.responseLength}
-      speakingTargetSec={prefs.ai.speakingTargetSec}
-      saved={a.activeAnswer ? a.isSaved(a.activeAnswer) : false}
-      hasKey={Boolean(a.settings?.hasGeminiKey)}
-      capturingScreen={a.isCapturingScreen}
-      canGenerateAnswer={canGenerateAnswer}
-      onFormat={onFormat}
-      onAnswerMode={onAnswerMode}
-      onResponseLength={onResponseLength}
-      onSpeakingTarget={(s) => void a.updatePrefs({ ai: { speakingTargetSec: s } })}
-      onAction={onAction}
-      onSave={onSaveAnswer}
-      onFollowUp={onAsk}
-      onCancel={a.cancel}
-      onDismiss={() => a.selectAnswer(null)}
-      onOpenSettings={() => openSettings('ai')}
-      onCaptureScreen={onCaptureAndPreview}
-      onGenerateAnswer={onGenerateNow}
-    />
-  );
   const askBar = (
     <AskBar
       ref={askRef}
@@ -426,6 +409,39 @@ export default function App() {
       onQuickCapture={onQuickCapture}
       isTypingActive={isTypingActive}
       onTypingStateChange={setIsTypingActive}
+    />
+  );
+  const answerPanel = (
+    <AnswerPanel
+      answer={a.activeAnswer}
+      streaming={a.streaming}
+      format={prefs.ai.answerFormat}
+      answerMode={prefs.ai.answerMode}
+      responseLength={prefs.ai.responseLength}
+      speakingTargetSec={prefs.ai.speakingTargetSec}
+      saved={a.activeAnswer ? a.isSaved(a.activeAnswer) : false}
+      hasKey={Boolean(a.settings?.hasGeminiKey)}
+      capturingScreen={a.isCapturingScreen}
+      canGenerateAnswer={canGenerateAnswer}
+      transcriptOpen={answerTranscriptOpen}
+      moreRef={moreRef}
+      composer={askBar}
+      onToggleTranscript={() => {
+        if (moreRef.current) moreRef.current.open = false;
+        setAnswerTranscriptOpen((open) => !open);
+      }}
+      onFormat={onFormat}
+      onAnswerMode={onAnswerMode}
+      onResponseLength={onResponseLength}
+      onSpeakingTarget={(s) => void a.updatePrefs({ ai: { speakingTargetSec: s } })}
+      onAction={onAction}
+      onSave={onSaveAnswer}
+      onFollowUp={onAsk}
+      onCancel={a.cancel}
+      onDismiss={() => a.selectAnswer(null)}
+      onOpenSettings={() => openSettings('ai')}
+      onCaptureScreen={onCaptureAndPreview}
+      onGenerateAnswer={onGenerateNow}
     />
   );
   const transcript = (
@@ -505,21 +521,41 @@ export default function App() {
         onMinimize={() => winApi?.window.minimize()}
         onExit={() => winApi?.window.exit()}
       />
-      <SessionBar
-        snapshot={snapshot}
-        mode={mode}
-        source={source}
-        micLabel={a.micLabel}
-        capturingScreen={a.isCapturingScreen}
-        onMode={(m: SessionMode) => void a.updatePrefs({ audio: { defaultMode: m } })}
-        onSource={(s: SourceKind) => void a.updatePrefs({ audio: { defaultSource: s } })}
-        onStart={toggleSession}
-        onStop={toggleSession}
-        onPause={(paused) => void a.setPaused(paused)}
-        onCaptureScreen={onCaptureAndPreview}
-      />
+      {answerFocused ? (
+        <section className="answer-status" aria-label="Session and AI status">
+          <span className={isRunning && !snapshot.paused && snapshot.activeSession?.source !== 'demo' ? 'answer-status__recording' : undefined}>
+            {!isRunning ? 'Not recording' : snapshot.paused ? 'Listening paused' : snapshot.activeSession?.source === 'demo' ? 'Demo session' : 'Recording'}
+          </span>
+          <span className="answer-status__ai">
+            <Icon name="sparkles" size={13} />
+            {a.streaming ? 'AI generating' : a.activeAnswer?.source === 'heuristic' ? 'Local tip' : 'AI answer'}
+          </span>
+          {isRunning && (
+            <div className="answer-status__controls">
+              <button type="button" className="btn btn--xs btn--ghost" onClick={() => void a.setPaused(!snapshot.paused)}>
+                {snapshot.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button type="button" className="btn btn--xs btn--ghost" onClick={toggleSession}>Stop session</button>
+            </div>
+          )}
+        </section>
+      ) : (
+        <SessionBar
+          snapshot={snapshot}
+          mode={mode}
+          source={source}
+          micLabel={a.micLabel}
+          capturingScreen={a.isCapturingScreen}
+          onMode={(m: SessionMode) => void a.updatePrefs({ audio: { defaultMode: m } })}
+          onSource={(s: SourceKind) => void a.updatePrefs({ audio: { defaultSource: s } })}
+          onStart={toggleSession}
+          onStop={toggleSession}
+          onPause={(paused) => void a.setPaused(paused)}
+          onCaptureScreen={onCaptureAndPreview}
+        />
+      )}
 
-      {(isRunning || a.pipelineStatus) && (
+      {!answerFocused && (isRunning || a.pipelineStatus) && (
         <SpeakerStatusBar
           info={a.speakerIntelligence}
           pipelineStatus={a.pipelineStatus}
@@ -545,7 +581,19 @@ export default function App() {
         </div>
       )}
 
-      {expanded ? (
+      {answerFocused ? (
+        <main className="answer-focus">
+          {answerPanel}
+          {answerTranscriptOpen && (
+            <aside id="answer-transcript" className="answer-focus__transcript" aria-label="Live transcript">
+              {transcript}
+              <button type="button" className="icon-btn icon-btn--sm answer-focus__close-transcript" onClick={() => setAnswerTranscriptOpen(false)} aria-label="Hide transcript">
+                <Icon name="close" size={14} />
+              </button>
+            </aside>
+          )}
+        </main>
+      ) : expanded ? (
         <div className="workspace">
           {leftCollapsed ? (
             <div className="rail">
@@ -575,7 +623,7 @@ export default function App() {
             {askBar}
           </main>
 
-          {rightCollapsed ? (
+          {rightCollapsed && !a.pendingScreenshot ? (
             <div className="rail">
               <button type="button" className="icon-btn" onClick={() => void a.updatePrefs({ layout: { rightCollapsed: false } })} aria-label="Show insights panel" title="Show insights panel">
                 <Icon name="panelRight" />
