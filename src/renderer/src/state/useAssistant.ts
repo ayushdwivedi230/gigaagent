@@ -188,6 +188,7 @@ export function useAssistant(): AssistantState {
   const [isCapturingScreen, setIsCapturingScreen] = useState(false);
 
   const currentRequest = useRef<string | null>(null);
+  const currentQuestion = useRef<string | null>(null);
   const noticeId = useRef(0);
   const prefs = settings?.preferences ?? DEFAULT_PREFERENCES;
   const prefsRef = useRef(prefs);
@@ -292,6 +293,14 @@ export function useAssistant(): AssistantState {
         case 'status':
           setSnapshot(event.snapshot);
           if (event.snapshot.status === 'starting') {
+            const request = currentRequest.current;
+            currentRequest.current = null;
+            currentQuestion.current = null;
+            if (request) void api.ai.cancel(request);
+            setStreaming(null);
+            setActiveAnswer(null);
+            setPipelineStatus(null);
+            setSpeakerIntelligence(null);
             setLiveSegments([]);
             setViewing(null);
           } else if (event.snapshot.status === 'idle') {
@@ -307,13 +316,16 @@ export function useAssistant(): AssistantState {
           break;
         case 'suggestion': {
           const item = event.suggestion;
+          // A manual result is committed by its matching IPC response, not a late event.
+          const manual = Boolean(item.requestId && /^r[0-9a-z]+_[0-9a-z]+$/.test(item.requestId));
+          if (manual && item.requestId !== currentRequest.current) break;
           setAnswers((prev) => {
             if (prev.some((p) => p.id === item.id)) return prev;
             const next = [item, ...prev];
             return next.length > MAX_ANSWERS ? next.slice(0, MAX_ANSWERS) : next;
           });
           // Automatic answers take the stage only when the user is not mid-request.
-          if (!currentRequest.current && (item.type === 'answer_tip' || item.isQuestion)) {
+          if (!manual && !currentRequest.current && item.content.trim() && (item.type === 'answer_tip' || item.isQuestion)) {
             setActiveAnswer(item);
             setAnnouncement(`New answer: ${item.title}`);
           }
@@ -570,27 +582,32 @@ export function useAssistant(): AssistantState {
         notify('info', DESKTOP_REQUIRED_ERROR);
         return undefined;
       }
-      // A new question replaces the one in flight.
+      // Duplicate submits never restart the same in-flight question. A distinct question may replace it.
+      if (currentRequest.current && currentQuestion.current === label.trim()) return undefined;
       if (currentRequest.current) void api.ai.cancel(currentRequest.current);
       const requestId = newRequestId();
       currentRequest.current = requestId;
+      currentQuestion.current = label.trim();
       setPendingCount((n) => n + 1);
       setStreaming({ requestId, question: label, text: '', startedAt: Date.now() });
       setAnnouncement('Generating answer');
       try {
         const item = await call(run(requestId));
         if (currentRequest.current !== requestId) return undefined;
-        if (item) {
+        if (item && item.content.trim()) {
           setAnswers((prev) => (prev.some((p) => p.id === item.id) ? prev : [item, ...prev].slice(0, MAX_ANSWERS)));
           setActiveAnswer(item);
           setPipelineStatus({ stage: 'ready', category: item.category, question: item.question });
           setAnnouncement(`Answer ready: ${item.title}`);
+        } else {
+          setPipelineStatus(null);
         }
         return item;
       } finally {
         setPendingCount((n) => Math.max(0, n - 1));
         if (currentRequest.current === requestId) {
           currentRequest.current = null;
+          currentQuestion.current = null;
           setStreaming(null);
         }
       }
@@ -680,7 +697,9 @@ export function useAssistant(): AssistantState {
     const id = currentRequest.current;
     if (!id || !api) return;
     currentRequest.current = null;
+    currentQuestion.current = null;
     setStreaming(null);
+    setPipelineStatus(null);
     void api.ai.cancel(id);
     setAnnouncement('Answer cancelled');
   }, []);

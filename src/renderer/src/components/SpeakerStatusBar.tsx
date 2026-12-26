@@ -7,6 +7,7 @@ interface SpeakerStatusBarProps {
   info: SpeakerIntelligenceSnapshot | null;
   pipelineStatus?: PipelineStatus | null;
   isGenerating?: boolean;
+  answerReady?: boolean;
   onSetRole: (speakerId: string, role: SpeakerRole) => void;
   onStartCalibration: (inPersonMode?: boolean) => void;
   onFinishCalibration: (interviewerSpeakerId?: string) => void;
@@ -47,6 +48,7 @@ export const SpeakerStatusBar = memo(function SpeakerStatusBar({
   info,
   pipelineStatus,
   isGenerating,
+  answerReady,
   onSetRole,
   onStartCalibration,
   onFinishCalibration,
@@ -68,6 +70,7 @@ export const SpeakerStatusBar = memo(function SpeakerStatusBar({
     badge = { label: 'Answer ready', tone: 'ok' };
   }
 
+  if (badge.label === 'Answer ready' && !answerReady) badge = { label: 'Awaiting answer', tone: 'quiet' };
   const showConfidence = info && info.activeSpeakerConfidence > 0 && (info.activeSpeakerRole === 'INTERVIEWER' || info.activeSpeakerRole === 'UNKNOWN');
   const confidencePct = info ? Math.round(info.activeSpeakerConfidence * 100) : 0;
   const selectableSpeakers = info ? info.speakers.filter((s) => s.speakerId !== 'mic:self') : [];
@@ -94,7 +97,7 @@ export const SpeakerStatusBar = memo(function SpeakerStatusBar({
         )}
 
         <div className="speakerbar__actions">
-          {recognizedQ && onGenerateAnswer && !isGenerating && (
+          {recognizedQ && onGenerateAnswer && !isGenerating && !answerReady && (
             <button
               type="button"
               className="btn btn--xs btn--primary"

@@ -22,6 +22,7 @@ interface HistoryPanelProps {
 /** Searchable session history with export and deletion. */
 export const HistoryPanel = memo(function HistoryPanel(p: HistoryPanelProps) {
   const [query, setQuery] = useState('');
+  const [answerQuery, setAnswerQuery] = useState('');
   const [hits, setHits] = useState<TranscriptSearchHit[] | null>(null);
   const [confirm, setConfirm] = useState<{ id?: string; title: string } | null>(null);
   const { onSearch } = p;
@@ -46,6 +47,8 @@ export const HistoryPanel = memo(function HistoryPanel(p: HistoryPanelProps) {
 
   if (p.viewing) {
     const { summary, segments, suggestions = [] } = p.viewing;
+    const search = answerQuery.trim().toLocaleLowerCase();
+    const visibleSuggestions = search ? suggestions.filter(a => [a.title, a.question, a.content].some(value => value?.toLocaleLowerCase().includes(search))) : suggestions;
     const duration = sessionDurationMs(summary.startedAt, summary.endedAt);
     return (
       <section className="panel history" aria-label={`Session: ${summary.title}`}>
@@ -89,8 +92,10 @@ export const HistoryPanel = memo(function HistoryPanel(p: HistoryPanelProps) {
             <h3 className="section-title">
               Answers <span className="panel__count">{suggestions.length}</span>
             </h3>
+            <input className="input" value={answerQuery} onChange={e => setAnswerQuery(e.target.value)} aria-label="Search session answers" placeholder="Search this session’s answers" />
+            {visibleSuggestions.length === 0 && <p className="muted">No matching answers.</p>}
             <ul className="cards">
-              {suggestions.map((a) => (
+              {visibleSuggestions.map((a) => (
                 <li key={a.id}>
                   <button type="button" className="card" onClick={() => p.onSelectAnswer(a)}>
                     <span className="card__title">{a.title}</span>
