@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, screen } from 'electron';
+import { app, BrowserWindow, Menu, shell, screen } from 'electron';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { LayoutSettings, WindowBounds, WindowMode } from '@shared/types';
@@ -187,6 +187,24 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
   });
   win.webContents.on('will-navigate', (event, url) => {
     if (!isAppUrl(url)) event.preventDefault();
+  });
+  // Native paste works in password inputs without granting renderer clipboard-read access.
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key.toLowerCase() === 'v' &&
+        (input.control || input.meta) && !input.alt && !input.shift && win.isFocused()) {
+      event.preventDefault();
+      win.webContents.paste();
+    }
+  });
+  // Electron has no default right-click edit menu. Only editable fields get Paste.
+  win.webContents.on('context-menu', (_event, params) => {
+    if (!params.isEditable || !win.isFocused()) return;
+    Menu.buildFromTemplate([
+      { label: 'Paste', enabled: params.editFlags.canPaste, click: () => {
+        if (!win.isDestroyed() && win.isFocused()) win.webContents.paste();
+      } },
+      { role: 'selectAll', enabled: params.editFlags.canSelectAll },
+    ]).popup({ window: win });
   });
   // No <webview>, ever.
   win.webContents.on('will-attach-webview', (event) => event.preventDefault());

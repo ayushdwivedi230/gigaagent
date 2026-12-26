@@ -58,7 +58,7 @@ test('preferences: values are clamped and unknown keys dropped', () => {
 
 test('accelerators: must include a real modifier', () => {
   for (const ok of ['CommandOrControl+Shift+G', 'Alt+Space', 'Ctrl+F5', '']) assert.equal(isValidAccelerator(ok), true, ok);
-  for (const bad of ['G', 'Shift+G', 'Ctrl+Ctrl+G', 'Ctrl+', 'Ctrl+Banana', 7, 'Ctrl+Shift']) assert.equal(isValidAccelerator(bad), false, String(bad));
+  for (const bad of ['G', 'Shift+G', 'Ctrl+Ctrl+G', 'Ctrl+', 'Ctrl+Banana', 7, 'Ctrl+Shift', 'Ctrl+V', 'CommandOrControl+V', 'Cmd+V', 'Ctrl+Shift+V', 'Ctrl+Insert']) assert.equal(isValidAccelerator(bad), false, String(bad));
 });
 
 test('settings service: preferences persist, merge partially, and keys never hit disk unencrypted', () => {

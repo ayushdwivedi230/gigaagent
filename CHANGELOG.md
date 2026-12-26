@@ -15,3 +15,4 @@
 - See UPGRADE_AUDIT.md for scope and validation.
 
 - Added explicit first-run cloud consent with privacy-preserving migration.
+- Restored native API key paste (Ctrl+V and right-click Paste); reserved normal editing shortcuts.

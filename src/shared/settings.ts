@@ -76,6 +76,10 @@ export function isValidAccelerator(value: unknown): value is string {
   if (!key || !KEY.test(key)) return false;
   if (parts.length === 0 || new Set(parts).size !== parts.length) return false;
   if (!parts.every((p) => MODIFIERS.has(p))) return false;
+  // Do not register OS-wide combinations used for native editing and paste.
+  const ctrlOrMeta = parts.some(p => ['CommandOrControl', 'CmdOrCtrl', 'Control', 'Ctrl', 'Command', 'Cmd', 'Meta', 'Super'].includes(p));
+  const hasAlt = parts.some(p => p === 'Alt' || p === 'Option');
+  if (ctrlOrMeta && !hasAlt && (['A', 'C', 'V', 'X', 'Z', 'Y', 'Insert'].includes(key))) return false;
   return parts.some((p) => p !== 'Shift');
 }
 

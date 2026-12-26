@@ -120,7 +120,7 @@ function ShortcutField({ label, hint, value, onChange }: { label: string; hint: 
     const accel = acceleratorFromEvent(e);
     if (!accel) return;
     if (!isValidAccelerator(accel)) {
-      setError('Use Ctrl or Alt together with a key.');
+      setError('Use Ctrl or Alt with a key; standard editing shortcuts are reserved.');
       return;
     }
     setError('');
@@ -146,8 +146,7 @@ function KeyField({ label, masked, has, onSave, placeholder }: { label: string; 
   const [busy, setBusy] = useState(false);
   const save = async (v: string): Promise<void> => {
     setBusy(true);
-    if (await onSave(v)) setValue('');
-    setBusy(false);
+    try { if (await onSave(v.trim())) setValue(''); } finally { setBusy(false); }
   };
   return (
     <div className="keyfield">
@@ -156,7 +155,7 @@ function KeyField({ label, masked, has, onSave, placeholder }: { label: string; 
           {label} <span className={`chip ${has ? 'chip--ok' : 'chip--warn'}`}>{has ? `Saved ${masked ?? ''}` : 'Not set'}</span>
         </span>
         <div className="row">
-          <input className="input" type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder={has ? 'Enter a new key to replace' : placeholder} autoComplete="off" spellCheck={false} maxLength={512} />
+          <input className="input" type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder={has ? 'Enter a new key to replace' : placeholder} autoComplete="off" spellCheck={false} maxLength={512} aria-label={label} onKeyDown={(e) => { if (e.key === 'Enter' && value.trim() && !busy) { e.preventDefault(); e.stopPropagation(); void save(value); } }} />
           <button type="button" className="btn btn--primary" disabled={!value.trim() || busy} onClick={() => void save(value)}>
             Save
           </button>
@@ -166,6 +165,7 @@ function KeyField({ label, masked, has, onSave, placeholder }: { label: string; 
             </button>
           )}
         </div>
+        <span className="setting__hint">Ctrl+V or right-click → Paste. Press Save or Enter to store the key.</span>
       </label>
     </div>
   );
