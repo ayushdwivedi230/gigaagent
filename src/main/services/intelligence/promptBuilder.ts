@@ -135,7 +135,7 @@ export class PromptBuilder {
 - Transcribe exact visible numbers, formulas, table cells, or error lines faithfully before solving; if text is unreadable, say so.\n`
       : '';
 
-    const mathNote = mathHint ? `\n[Verified Deterministic Reference]\n${mathHint}\n` : '';
+    const mathNote = mathHint ? `\n[Deterministic reference; verify the generated conclusion independently]\n${mathHint}\n` : '';
     const candidateNote = candidateResponse?.trim()
       ? `\n[Candidate's Practiced Spoken Response]:\n"""\n${candidateResponse.trim().slice(0, 2000)}\n"""\nProvide balanced coaching: briefly acknowledge what worked in their spoken answer, point out 1-2 specific gaps or improvements, and give a crisp polished version they can speak.\n`
       : '';

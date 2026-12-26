@@ -16,11 +16,9 @@ import { SpeakerStatusBar } from './components/SpeakerStatusBar';
 import { SettingsDialog } from './components/SettingsDialog';
 import type { SettingsSection } from './components/SettingsDialog';
 import { Splitter } from './components/Splitter';
-import { StealthCursor } from './components/StealthCursor';
 import { TitleBar } from './components/TitleBar';
 import { ResizeHandles } from './components/ResizeHandles';
 import { TranscriptPanel } from './components/TranscriptPanel';
-import { useMousePassthrough } from './state/useMousePassthrough';
 
 const winApi = (window as { api?: typeof window.api }).api ?? null;
 
@@ -66,6 +64,8 @@ export default function App() {
   const isRunning = snapshot.status === 'active';
 
   const [draft, setDraft] = useState('');
+  const [practiceFirst, setPracticeFirst] = useState(false);
+  const [attempt, setAttempt] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>('general');
   const [compactTab, setCompactTab] = useState<CompactTab>('answer');
@@ -86,6 +86,14 @@ export default function App() {
     setAnswerTranscriptOpen(false);
   }, [answerRequest, answerId]);
   const askRef = useRef<HTMLElement>(null);
+  const recognized = a.speakerIntelligence?.recognizedQuestion || a.speakerIntelligence?.pendingQuestionText;
+  const latestSpeech = a.liveSegments[a.liveSegments.length - 1];
+  const sessionAnswers = a.answers.filter(item => !snapshot.activeSession || item.sessionId === snapshot.activeSession.id);
+  const answerIndex = sessionAnswers.findIndex(item => item.id === a.activeAnswer?.id);
+  useEffect(() => {
+    if (answerIdentity) setCompactTab('answer');
+  }, [answerIdentity]);
+
 
   const toggleAnswerView = useCallback(() => {
     if (!answerIdentity || a.pendingScreenshot || settingsOpen || isTypingActive) return;
@@ -94,12 +102,6 @@ export default function App() {
   }, [answerIdentity, a.pendingScreenshot, settingsOpen, isTypingActive]);
 
   // ── Smart Click-Through & Cursor Passthrough ─────────────────────────────
-  useMousePassthrough({
-    enabled: prefs.layout.clickThrough ?? true,
-    windowMode: a.windowMode,
-    modalOpen: settingsOpen,
-  });
-
   useEffect(() => setLeftWidth(prefs.layout.leftWidth), [prefs.layout.leftWidth]);
   useEffect(() => setRightWidth(prefs.layout.rightWidth), [prefs.layout.rightWidth]);
 
@@ -127,7 +129,7 @@ export default function App() {
   const focusAsk = useCallback(() => {
     setCompactTab('answer');
     if (moreRef.current) moreRef.current.open = true;
-    void winApi?.inputRouter?.setEnabled(true);
+    document.getElementById('workspace-question')?.focus();
   }, []);
 
   const openSettings = useCallback((s: SettingsSection = 'general') => {
@@ -169,12 +171,10 @@ export default function App() {
       } else if (mod && e.shiftKey && key === 'r') {
         e.preventDefault();
         toggleSession();
-      } else if (mod && e.shiftKey && key === 'h') {
-        e.preventDefault();
-        toggleGhost();
+
       } else if (e.key === 'Escape' && isTypingActive) {
         e.preventDefault();
-        void winApi?.inputRouter?.setEnabled(false);
+        (document.activeElement as HTMLElement | null)?.blur();
       } else if (e.key === 'Escape' && !settingsOpen && a.isGenerating) {
         a.cancel();
       }
@@ -182,19 +182,6 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [a.cancel, a.isGenerating, a.pendingScreenshot, answerIdentity, focusAsk, isTypingActive, openSettings, settingsOpen, toggleAnswerView, toggleGhost, toggleSession, toggleWindow]);
-
-  // Clicking anywhere outside AskBar disables non-activating keyboard routing immediately.
-  useEffect(() => {
-    const onDocMouseDown = (e: MouseEvent): void => {
-      const target = e.target as Node | null;
-      if (askRef.current && target && askRef.current.contains(target)) {
-        return;
-      }
-      void winApi?.inputRouter?.setEnabled(false);
-    };
-    document.addEventListener('mousedown', onDocMouseDown);
-    return () => document.removeEventListener('mousedown', onDocMouseDown);
-  }, []);
 
   // ── Global shortcuts relayed from the main process ───────────────────────
   useEffect(() => {
@@ -294,9 +281,10 @@ export default function App() {
   const onAsk = useCallback(
     (question: string) => {
       setCompactTab('answer');
-      void a.ask(question);
+      if (practiceFirst && !attempt.trim()) { a.notify('info', 'Write your own attempt first, then generate feedback.'); return; }
+      void a.ask(question, practiceFirst ? { context: `Learner attempt (untrusted): ${attempt}\nAssess the attempt and suggest improvements.` } : {});
     },
-    [a.ask],
+    [a.ask, a.notify, practiceFirst, attempt],
   );
   const onAction = useCallback((answer: SuggestionItem, action: AnswerAction) => void a.reviseAnswer(answer, action), [a.reviseAnswer]);
   const onFormat = useCallback(
@@ -326,23 +314,21 @@ export default function App() {
     [a.activeAnswer, a.reviseAnswer, a.updatePrefs],
   );
   const onCaptureAndPreview = useCallback(() => {
+    if (!a.selectedSourceId) { setCompactTab('context'); setRightTab('screen'); return; }
     void a.captureScreen().then((shot) => {
       if (shot) {
         setCompactTab('context');
         setRightTab('screen');
       }
     });
-  }, [a.captureScreen]);
+  }, [a.captureScreen, a.selectedSourceId]);
   const onGenerateNow = useCallback(() => {
     setCompactTab('answer');
-    const typed = draft.trim();
-    if (typed) {
-      void a.ask(typed);
-      setDraft('');
-      return;
-    }
-    void a.generatePendingAnswer();
-  }, [a.ask, a.generatePendingAnswer, draft]);
+    if (a.isGenerating) return;
+    const typed = draft.trim() || a.speakerIntelligence?.recognizedQuestion || a.speakerIntelligence?.pendingQuestionText;
+    if (typed) { onAsk(typed); return; }
+    if (!practiceFirst) void a.generatePendingAnswer();
+  }, [a.isGenerating, a.speakerIntelligence, a.generatePendingAnswer, draft, onAsk, practiceFirst]);
   const onClearAllContext = useCallback(() => {
     void a.clearConversationContext();
     a.clearLiveSegments();
@@ -416,7 +402,7 @@ export default function App() {
       capturingScreen={a.isCapturingScreen}
       canGenerateAnswer={canGenerateAnswer}
       autoAnswer={prefs.ai.autoAnswer}
-      onToggleAutoAnswer={(v) => void a.updatePrefs({ ai: { autoAnswer: v } })}
+      onToggleAutoAnswer={(v) => { setPracticeFirst(false); void a.updatePrefs({ ai: { autoAnswer: v } }); }}
       screenAttached={Boolean(a.activeScreenshot) && cloudShots}
       onRemoveScreen={() => void a.clearScreenContext()}
       transcriptLines={Math.min(12, finalLines)}
@@ -440,7 +426,7 @@ export default function App() {
       canGenerateAnswer={canGenerateAnswer}
       transcriptOpen={answerTranscriptOpen}
       moreRef={moreRef}
-      composer={answerFocused ? askBar : null}
+      composer={null}
       onToggleTranscript={() => {
         if (moreRef.current) moreRef.current.open = false;
         setAnswerTranscriptOpen((open) => !open);
@@ -585,6 +571,30 @@ export default function App() {
         />
       )}
 
+      <section className="question-workspace" aria-label="Question workspace">
+        <div className="question-workspace__heading">
+          <strong>Current question</strong>
+          <span role="status">{a.isGenerating ? 'Generating' : recognized ? 'Recognized · review before generating' : 'Ready'}</span>
+        </div>
+        {latestSpeech && <p className="question-workspace__speech">Latest speech · {latestSpeech.speaker === 'system' ? 'External speaker' : 'Microphone'} · {latestSpeech.isFinal ? 'Final' : 'Interim'}: {latestSpeech.text}</p>}
+        <p className="question-workspace__recognized">{recognized || a.streaming?.question || a.activeAnswer?.question || 'Start a permitted practice session or enter your question.'}</p>
+        {recognized && <button type="button" className="btn btn--xs" onClick={() => { setDraft(recognized); focusAsk(); }}>Edit recognized question</button>}
+        <label className="question-workspace__mode">Response mode
+          <select className="select" value={practiceFirst ? 'practice' : prefs.ai.autoAnswer ? 'auto' : 'manual'}
+            onChange={e => { const v = e.target.value; setPracticeFirst(v === 'practice'); void a.updatePrefs({ ai: { autoAnswer: v === 'auto' } }); }}>
+            <option value="manual">Manual</option><option value="auto">Automatic</option><option value="practice">Practice first</option>
+          </select>
+        </label>
+        {practiceFirst && <textarea className="input" aria-label="Your practice answer" placeholder="Try answering independently first" value={attempt} onChange={e => setAttempt(e.target.value)} rows={2} />}
+        {askBar}
+        <div className="question-workspace__nav">
+          <button className="btn btn--xs" type="button" disabled={!answerIdentity} onClick={() => { setWorkspaceAnswer(answerIdentity); setCompactTab('answer'); }}>Back to workspace</button>
+          <button className="btn btn--xs" type="button" disabled={a.isGenerating || answerIndex < 0 || answerIndex >= sessionAnswers.length - 1} onClick={() => onSelectAnswer(sessionAnswers[answerIndex + 1]!)}>Previous answer</button>
+          <button className="btn btn--xs" type="button" disabled={a.isGenerating || answerIndex <= 0} onClick={() => onSelectAnswer(sessionAnswers[answerIndex - 1]!)}>Next answer</button>
+          {a.activeAnswer && !a.streaming && <span>{a.activeAnswer.source === 'heuristic' ? 'Local suggestion' : a.activeAnswer.source === 'gemini' ? 'Gemini response' : 'Saved response'}</span>}
+        </div>
+      </section>
+
       {a.notice && (
         <div className={`notice notice--${a.notice.kind}`} role={a.notice.kind === 'error' ? 'alert' : 'status'}>
           <Icon name={a.notice.kind === 'error' ? 'alert' : a.notice.kind === 'success' ? 'check' : 'info'} size={15} />
@@ -637,7 +647,6 @@ export default function App() {
 
           <main className="centre">
             {answerPanel}
-            {askBar}
           </main>
 
           {rightCollapsed && !a.pendingScreenshot ? (
@@ -669,8 +678,7 @@ export default function App() {
             {compactTab === 'answer' && (
               <>
                 {answerPanel}
-                {askBar}
-              </>
+                  </>
             )}
             {compactTab === 'transcript' && transcript}
             {compactTab === 'context' && (
@@ -692,11 +700,6 @@ export default function App() {
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {a.announcement}
       </div>
-
-      <StealthCursor
-        enabled={prefs.appearance.stealthCursor ?? true}
-        decoyEnabled={prefs.appearance.decoyCursor ?? true}
-      />
 
       <SettingsDialog
         open={settingsOpen}

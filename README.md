@@ -67,3 +67,11 @@ tests/               unit tests
 
 - **Blank window in `npm run dev`**: check the terminal for a main-process error; the renderer is served from `ELECTRON_RENDERER_URL`.
 - **`npm test` can't find tests**: use Node 22+ (glob support in `--test`).
+
+## Incremental workspace upgrade
+
+The new practice workspace keeps the current question visible, supports Enter
+in the focused question editor, offers manual/automatic/practice-first modes,
+and has previous/next answer controls. See [UPGRADE_AUDIT.md](UPGRADE_AUDIT.md)
+for status, verified tests, limitations, and remaining work. Use recording and
+AI only in authorized, disclosed sessions.

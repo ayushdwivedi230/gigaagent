@@ -91,9 +91,8 @@ export class ScreenCaptureService {
         targetSource = sources.find((s) => s.id === sourceId);
       }
 
-      // If requested source not found or unspecified, pick the first screen source or first available
       if (!targetSource) {
-        targetSource = sources.find((s) => s.id.startsWith('screen:')) ?? sources[0];
+        return err('INVALID_REQUEST', 'Select an available screen or window before capturing.');
       }
 
       if (!targetSource || !targetSource.thumbnail) {

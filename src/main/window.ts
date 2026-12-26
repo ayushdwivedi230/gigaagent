@@ -105,13 +105,7 @@ export function applyWindowMode(win: BrowserWindow, mode: WindowMode, layout: La
   win.setBounds(resolveBounds(mode, layout), false);
   win.setMinimumSize(limits.minWidth, limits.minHeight);
   setAlwaysOnTop(win, layout.alwaysOnTop);
-  try {
-    if (mode === 'compact' && layout.clickThrough === true) {
-      win.setIgnoreMouseEvents(true, { forward: true });
-    } else {
-      win.setIgnoreMouseEvents(false);
-    }
-  } catch {}
+  try { win.setIgnoreMouseEvents(false); } catch {}
 }
 
 export function setAlwaysOnTop(win: BrowserWindow, value: boolean): void {
@@ -137,8 +131,8 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
     show: false,
     frame: false,
     transparent: true,
-    focusable: false,
-    skipTaskbar: true,
+    focusable: true,
+    skipTaskbar: false,
     alwaysOnTop: options.layout.alwaysOnTop,
     title: APP_NAME,
     hasShadow: true,
@@ -159,28 +153,22 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
   });
 
   // Ghost Mode & taskbar exclusion apply from the very first frame and stay enforced on show/restore.
-  win.setSkipTaskbar(true);
+  win.setSkipTaskbar(false);
   win.setContentProtection(options.contentProtection);
   setAlwaysOnTop(win, options.layout.alwaysOnTop);
   win.on('show', () => {
-    if (!win.isDestroyed()) win.setSkipTaskbar(true);
+    if (!win.isDestroyed()) win.setSkipTaskbar(false);
   });
   win.on('restore', () => {
-    if (!win.isDestroyed()) win.setSkipTaskbar(true);
+    if (!win.isDestroyed()) win.setSkipTaskbar(false);
   });
-  try {
-    if (mode === 'compact' && options.layout.clickThrough === true) {
-      win.setIgnoreMouseEvents(true, { forward: true });
-    } else {
-      win.setIgnoreMouseEvents(false);
-    }
-  } catch {}
+  try { win.setIgnoreMouseEvents(false); } catch {}
 
   let shownOnce = false;
   win.once('ready-to-show', () => {
     shownOnce = true;
-    win.setSkipTaskbar(true);
-    win.showInactive();
+    win.setSkipTaskbar(false);
+    win.show();
     if (!app?.isPackaged && process.env['GIGAAGENT_DEVTOOLS'] === '1') win.webContents.openDevTools({ mode: 'detach' });
   });
 
@@ -188,8 +176,8 @@ export function createMainWindow(options: CreateWindowOptions): BrowserWindow {
   setTimeout(() => {
     if (!shownOnce && !win.isDestroyed() && !win.isVisible()) {
       shownOnce = true;
-      win.setSkipTaskbar(true);
-      win.showInactive();
+      win.setSkipTaskbar(false);
+      win.show();
     }
   }, 1500);
 

@@ -215,11 +215,13 @@ test('InputRouterService routes Ctrl+V clipboard, disables on Escape/Ctrl+Shift+
   assert.equal(stopped, true);
 });
 
-test('Zero focus-stealing calls remain in typing flow files', () => {
+test('Question input uses a native textarea without system-level key routing', () => {
   const repoRoot = path.resolve(__dirname, '..');
   const askBarSrc = fs.readFileSync(path.join(repoRoot, 'src', 'renderer', 'src', 'components', 'AskBar.tsx'), 'utf8');
   const appSrc = fs.readFileSync(path.join(repoRoot, 'src', 'renderer', 'src', 'App.tsx'), 'utf8');
   assert.doesNotMatch(askBarSrc, /\.focus\(/);
-  assert.doesNotMatch(askBarSrc, /<textarea\b/);
+  assert.match(askBarSrc, /<textarea\b/);
+  assert.doesNotMatch(askBarSrc, /inputRouter\.setEnabled|onKeyEvent/);
+  assert.match(askBarSrc, /e\.nativeEvent\.isComposing/);
   assert.doesNotMatch(appSrc, /enterTypingMode|exitTypingMode|Alt\+Click/);
 });

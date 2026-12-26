@@ -4,3 +4,12 @@
 **Changed:** Ghost Mode is a visible state machine with honest limits; app renamed GigaAgent (was "AI Meeting Assistant"); Gemini model chain updated.
 **Fixed:** see PROJECT_AUDIT.md (11 defects).
 **Removed:** canned fallback answers; PowerShell affinity call; unused legacy components.
+
+## Unreleased — visible practice workspace
+
+- Persistent question editor and answer navigation; focused native text input.
+- Manual, automatic, and practice-first response selection.
+- Exact screen-source selection and recapture consent invalidation.
+- Stable Gemini model defaults; diagnostic payload filtering and log rotation.
+- Normal desktop focus/taskbar behavior; legacy concealment controls disabled.
+- See UPGRADE_AUDIT.md for scope and validation.

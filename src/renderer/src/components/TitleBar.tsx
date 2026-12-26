@@ -1,9 +1,8 @@
 import { memo } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { GhostState, InvisibilityStatus, WindowBounds, WindowMode } from '@shared/types';
+import type { InvisibilityStatus, WindowBounds, WindowMode } from '@shared/types';
 import { BrandMark, Icon } from './Icon';
 
-const GHOST_LABEL: Record<GhostState, string> = { off: 'Off', applying: 'Applying…', active: 'On', unsupported: 'Unavailable', error: 'Error' };
 const winApi = (window as { api?: typeof window.api }).api ?? null;
 
 interface TitleBarProps {
@@ -19,9 +18,7 @@ interface TitleBarProps {
   onExit: () => void;
 }
 
-export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMode, onToggleWindowMode, onOpenSettings, answerFocused, onToggleAnswerView, onHide, onMinimize, onExit }: TitleBarProps) {
-  const state: GhostState = ghost?.state ?? (ghost?.enabled ? 'active' : 'off');
-  const unavailable = state === 'unsupported' || !ghost;
+export const TitleBar = memo(function TitleBar({ windowMode, onToggleWindowMode, onOpenSettings, answerFocused, onToggleAnswerView, onHide, onMinimize, onExit }: TitleBarProps) {
   const expanded = windowMode === 'expanded';
 
   const onDragStart = (e: ReactPointerEvent<HTMLElement>): void => {
@@ -81,25 +78,6 @@ export const TitleBar = memo(function TitleBar({ ghost, onToggleGhost, windowMod
             <Icon name={answerFocused ? 'panelLeft' : 'sparkles'} size={15} />
           </button>
         )}
-        <button
-          type="button"
-          className={`ghost-pill ghost-pill--${state}`}
-          onClick={onToggleGhost}
-          disabled={unavailable || state === 'applying'}
-          aria-pressed={state === 'active'}
-          aria-label={`Ghost Mode: ${GHOST_LABEL[state]}. Leaves this window out of screen captures on this computer.`}
-          title={
-            unavailable
-              ? (ghost?.detail ?? 'Ghost Mode is unavailable.')
-              : state === 'error'
-                ? `Ghost Mode failed: ${ghost?.error ?? 'unknown error'}. Click to retry.`
-                : 'Ghost Mode & Cursor Passthrough — leaves this window out of screen captures and passes through cursor interaction to background windows (Ctrl+Shift+H)'
-          }
-        >
-          <Icon name="ghost" size={14} filled={state === 'active'} />
-          <span className="ghost-pill__label">Ghost</span>
-          <span className="ghost-pill__state">{GHOST_LABEL[state]}</span>
-        </button>
         <button
           type="button"
           className="icon-btn"

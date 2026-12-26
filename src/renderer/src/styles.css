@@ -597,3 +597,13 @@ button.card:hover { border-color: var(--border-strong); background: var(--surfac
 .speakerbar__item-sample { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tline__role-select { opacity: 0; margin-left: auto; min-height: 1.25rem; padding: 0 0.25rem; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-size: 0.6875rem; }
 .tline:hover .tline__role-select, .tline:focus-within .tline__role-select { opacity: 1; }
+
+/* Persistent question workspace for compact and expanded layouts. */
+.question-workspace { flex: 0 0 auto; padding: 8px 12px; border-bottom: 1px solid var(--border, #444); display: grid; gap: 5px; max-height: 46vh; overflow: auto; }
+.question-workspace__heading, .question-workspace__nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.question-workspace__heading { justify-content:space-between; }
+.question-workspace__heading span, .question-workspace__speech { font-size: 11px; opacity:.78; }
+.question-workspace__speech, .question-workspace__recognized { margin:0; overflow-wrap:anywhere; }
+.question-workspace__mode { display:flex; gap:8px; align-items:center; }
+.question-workspace .ask { padding:0; }
+.question-workspace textarea { resize:vertical; min-height: 32px; width:100%; }

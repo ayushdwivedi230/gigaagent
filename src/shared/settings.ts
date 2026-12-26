@@ -13,7 +13,7 @@ import type { Preferences, WindowBounds } from './types';
 
 /** Pure defaults + validation for user preferences. No Node/Electron/DOM imports. */
 export const DEFAULT_PREFERENCES: Preferences = {
-  appearance: { theme: 'dark', accent: 'violet', textScale: 1, reducedMotion: 'system', stealthCursor: true, decoyCursor: true },
+  appearance: { theme: 'dark', accent: 'violet', textScale: 1, reducedMotion: 'system', stealthCursor: false, decoyCursor: false },
   ai: {
     answerFormat: 'natural',
     answerMode: 'auto',
@@ -39,7 +39,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     rightWidth: 320,
     leftCollapsed: false,
     rightCollapsed: false,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     compactBounds: null,
     expandedBounds: null,
     clickThrough: false,

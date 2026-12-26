@@ -17,6 +17,8 @@ export class ScreenContextManager {
   private historyTurns: ScreenTurn[] = [];
 
   setPending(screenshot: ScreenshotData): void {
+    this.activeScreenshot = null;
+    this.historyTurns = [];
     this.pendingScreenshot = screenshot;
     logDiag('ScreenDiag:02-Context', 'Pending screenshot staged for user review', {
       id: screenshot.id,

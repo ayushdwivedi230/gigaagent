@@ -292,6 +292,12 @@ export function useAssistant(): AssistantState {
         case 'status':
           setSnapshot(event.snapshot);
           if (event.snapshot.status === 'starting') {
+            const prior = currentRequest.current;
+            currentRequest.current = null;
+            if (prior) void api.ai.cancel(prior);
+            setStreaming(null);
+            setActiveAnswer(null);
+            setAnswers([]);
             setLiveSegments([]);
             setViewing(null);
           } else if (event.snapshot.status === 'idle') {
@@ -307,6 +313,7 @@ export function useAssistant(): AssistantState {
           break;
         case 'suggestion': {
           const item = event.suggestion;
+          if (item.requestId?.startsWith('r') && item.requestId !== currentRequest.current) break;
           setAnswers((prev) => {
             if (prev.some((p) => p.id === item.id)) return prev;
             const next = [item, ...prev];
@@ -570,11 +577,12 @@ export function useAssistant(): AssistantState {
         notify('info', DESKTOP_REQUIRED_ERROR);
         return undefined;
       }
-      // A new question replaces the one in flight.
-      if (currentRequest.current) void api.ai.cancel(currentRequest.current);
+      // Ignore duplicate submits while a request is in flight.
+      if (currentRequest.current) return undefined;
       const requestId = newRequestId();
       currentRequest.current = requestId;
       setPendingCount((n) => n + 1);
+      setActiveAnswer(null);
       setStreaming({ requestId, question: label, text: '', startedAt: Date.now() });
       setAnnouncement('Generating answer');
       try {
@@ -625,7 +633,7 @@ export function useAssistant(): AssistantState {
 
   const generatePendingAnswer = useCallback(
     (explicitQuestion?: string) => {
-      const label = explicitQuestion?.trim() || speakerIntelligence?.recognizedQuestion || 'Pending question';
+      const label = explicitQuestion?.trim() || speakerIntelligence?.recognizedQuestion || speakerIntelligence?.pendingQuestionText || [...liveRef.current].reverse().find(s => s.isFinal)?.text || 'Pending question';
       return generate(label, (requestId) =>
         api!.ai.generatePending(explicitQuestion, {
           mode: modeRef.current,
@@ -635,7 +643,7 @@ export function useAssistant(): AssistantState {
         }),
       );
     },
-    [generate, speakerIntelligence?.recognizedQuestion],
+    [generate, speakerIntelligence?.recognizedQuestion, speakerIntelligence?.pendingQuestionText],
   );
 
   const clearConversationContext = useCallback(async () => {
@@ -733,6 +741,8 @@ export function useAssistant(): AssistantState {
         return undefined;
       }
       setIsCapturingScreen(true);
+      setActiveScreenshot(null);
+      setPendingScreenshot(null);
       try {
         const shot = await call(api.screen.capture(sourceId ?? selectedSourceId));
         if (shot) {

@@ -84,7 +84,7 @@ async function initServices(): Promise<void> {
     diagnosticsService.setAiStatus('configured');
   }
 
-  const initialInvisibility = settingsService.getSettings().screenShareInvisibility ?? true;
+  const initialInvisibility = false;
   windowInvisibilityService = new WindowInvisibilityService({
     enabled: initialInvisibility,
     onChange: (status) => service?.emitEvent({ type: 'ghost', status }),
@@ -290,15 +290,12 @@ function showWindow(): void {
   }
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.setSkipTaskbar(true);
-  mainWindow.showInactive();
+  mainWindow.setSkipTaskbar(false);
+  mainWindow.show();
 }
 
 function sendShortcut(action: ShortcutAction): void {
   showWindow();
-  if (action === 'quick-ask') {
-    inputRouterService.toggle();
-  }
   service?.emitEvent({ type: 'shortcut', action });
 }
 
@@ -391,17 +388,13 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     await initServices();
     const prefs = settingsService.getPreferences();
-    decoyCursorService = new DecoyCursorService({ enabled: prefs.appearance.decoyCursor ?? true });
+    decoyCursorService = new DecoyCursorService({ enabled: false });
     decoyCursorService.init();
     const win = createMainWindow({ layout: prefs.layout, contentProtection: windowInvisibilityService.isEnabled() });
     mainWindow = win;
     windowInvisibilityService.attach(win);
 
     focusProtectionService = new FocusProtectionService();
-    attachBrowserWindowFocusProtection(focusProtectionService, win, {
-      keepOnTop: prefs.layout.alwaysOnTop,
-    });
-    inputRouterService.init(win, () => service?.emitEvent({ type: 'shortcut', action: 'toggle-answer-view' }));
     let surfacedInitial = false;
     win.once('ready-to-show', () => {
       surfacedInitial = true;
@@ -427,7 +420,6 @@ if (!app.requestSingleInstanceLock()) {
       getWindowMode: currentMode,
       getAlwaysOnTopPref: () => settingsService.getPreferences().layout.alwaysOnTop,
       quitApp: () => app.quit(),
-      focusProtection: focusProtectionService,
     });
 
     startupService = new StartupService({
@@ -522,18 +514,18 @@ if (!app.requestSingleInstanceLock()) {
           const after = settingsService.getPreferences();
           if (JSON.stringify(before.shortcuts) !== JSON.stringify(after.shortcuts)) registerShortcuts(after);
           if (before.appearance.decoyCursor !== after.appearance.decoyCursor) {
-            decoyCursorService?.setEnabled(after.appearance.decoyCursor ?? true);
+            decoyCursorService?.setEnabled(false);
           }
           quickActionController?.broadcastState();
         },
         setWindowMode: (mode) => {
           decoyCursorService?.hide();
           applyWindowMode(win, mode, settingsService.getPreferences().layout);
-          focusProtectionService?.setKeepOnTop(win, settingsService.getPreferences().layout.alwaysOnTop);
+
         },
         setAlwaysOnTop: (value) => {
           setAlwaysOnTop(win, value);
-          focusProtectionService?.setKeepOnTop(win, value);
+
         },
       },
     );

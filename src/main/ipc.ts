@@ -144,7 +144,7 @@ export function registerIpc(
 
   // ── Settings ──────────────────────────────────────────────────────────────
   handle(IPC.settingsGet, () => ok(settingsService.getClientSettings()));
-  handle(IPC.settingsSave, (raw) => {
+  handle(IPC.settingsSave, async (raw) => {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       return err('INVALID_REQUEST', 'Settings data was malformed.');
     }
@@ -158,8 +158,16 @@ export function registerIpc(
     }
     const saved = settingsService.saveSettings(updates);
     suggestionService?.applySettings();
+    const after = settingsService.getPreferences();
+    if ((before.privacy.allowCloudAi && !after.privacy.allowCloudAi) ||
+        (before.privacy.allowCloudScreenshots && !after.privacy.allowCloudScreenshots)) {
+      suggestionService?.cancel();
+      screenContextManager?.clear();
+    }
+    if (before.privacy.allowCloudTranscription && !after.privacy.allowCloudTranscription &&
+        service.getSnapshot().status !== 'idle') await service.stop();
     if (typeof updates.screenShareInvisibility === 'boolean' && windowInvisibilityService) {
-      windowInvisibilityService.setEnabled(updates.screenShareInvisibility);
+      windowInvisibilityService.setEnabled(false);
     }
     if (typeof updates.geminiApiKey === 'string') {
       diagnosticsService?.setAiStatus(settingsService.getEffectiveGeminiKey() ? 'configured' : 'missing_key');
@@ -182,9 +190,9 @@ export function registerIpc(
   handle(IPC.invisibilitySet, (raw) => {
     if (typeof raw !== 'boolean') return err('INVALID_REQUEST', 'Ghost Mode expects on or off.');
     if (!windowInvisibilityService) return err('INTERNAL', 'Window invisibility service is unavailable.');
-    const status = windowInvisibilityService.setEnabled(raw);
+    const status = windowInvisibilityService.setEnabled(false);
     // Persist only what actually took effect, so the saved setting never claims more than the OS did.
-    if (status.state !== 'error') settingsService.saveSettings({ screenShareInvisibility: raw });
+    if (status.state !== 'error') settingsService.saveSettings({ screenShareInvisibility: false });
     return ok(status);
   });
 
@@ -252,6 +260,8 @@ export function registerIpc(
   handle(IPC.screenCapture, async (raw) => {
     const sourceId = typeof raw === 'string' && /^(screen|window):[\w:.-]{1,80}$/.test(raw.trim()) ? raw.trim() : undefined;
     if (!screenCaptureService) return err('INTERNAL', 'Screen capture service is unavailable.');
+    if (!sourceId) return err('INVALID_REQUEST', 'Select a valid screen or window first.');
+    screenContextManager?.clear();
     const res = await screenCaptureService.capture(sourceId);
     if (res.ok && screenContextManager) screenContextManager.setPending(res.value);
     extras.quickAction?.broadcastState();
@@ -564,17 +574,17 @@ export function registerIpc(
     if (typeof ignore !== 'boolean') return err('INVALID_REQUEST', 'Expected ignore boolean.');
     if (!win.isDestroyed()) {
       try {
-        win.setIgnoreMouseEvents(ignore, { forward: forward ?? true });
+        win.setIgnoreMouseEvents(false);
       } catch (cause) {
         return err('INTERNAL', 'Failed to update window mouse events: ' + String(cause));
       }
     }
-    return ok({ ignore, forward: forward ?? true });
+    return ok({ ignore: false, forward: false });
   });
   handle(IPC.inputRouterSetEnabled, (raw) => {
     if (typeof raw !== 'boolean') return err('INVALID_REQUEST', 'Expected boolean.');
     const router = extras.inputRouter ?? inputRouterService;
-    return ok({ enabled: router.setEnabled(raw) });
+    return ok({ enabled: router.setEnabled(false) });
   });
   handle(IPC.inputRouterCopyText, (raw) => {
     if (typeof raw !== 'string') return err('INVALID_REQUEST', 'Expected string.');

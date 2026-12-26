@@ -182,12 +182,12 @@ test('FocusProtectionService stays strictly non-activating on Windows without se
   assert.equal(restoredHandles.length, 0);
 });
 
-test('Window focus undetection invariants: Electron config, Win32/macOS/Linux constants, and non-activating source', () => {
+test('Main window permits focus and legacy platform helpers remain isolated', () => {
   const windowSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/window.ts'), 'utf8');
-  assert.match(windowSrc, /focusable:\s*false/);
-  assert.match(windowSrc, /showInactive\(\)/);
+  assert.match(windowSrc, /focusable:\s*true/);
+  assert.match(windowSrc, /win\.show\(\)/);
   assert.match(windowSrc, /screen-saver/);
-  assert.doesNotMatch(windowSrc, /win\.show\(\)/);
+
   assert.doesNotMatch(windowSrc, /win\.focus\(\)/);
 
   assert.equal(WS_EX_NOACTIVATE, 0x08000000);

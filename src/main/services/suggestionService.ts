@@ -447,7 +447,7 @@ export class SuggestionService {
   }
 
   private async generateSuggestion(): Promise<void> {
-    if (this.isProcessing || this.paused || !this.activeSessionId || this.accumulatedSegments.length === 0) return;
+    if (!this.prefs().ai.autoAnswer || this.isProcessing || this.paused || !this.activeSessionId || this.accumulatedSegments.length === 0) return;
 
     const now = Date.now();
     if (now - this.lastQueryTimestamp < this.minIntervalMs) {
@@ -652,7 +652,7 @@ export class SuggestionService {
 
     let screenshot: ScreenshotData | null = null;
     const confirmed = this.screenContextManager?.getConfirmed() ?? null;
-    if (request.screenshotId && confirmed?.id === request.screenshotId) screenshot = confirmed;
+    if (request.screenshotId && confirmed?.id !== request.screenshotId) return { ok: false, error: { code: 'INVALID_REQUEST', message: 'Screenshot does not match the confirmed image.' } };
     // A pending (not yet confirmed) screenshot is never uploaded.
     if (!screenshot) screenshot = confirmed;
 

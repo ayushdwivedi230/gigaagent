@@ -279,7 +279,8 @@ export class ResponseOrchestrator {
         categories: intentMeta.categories,
         answerMode: request.answerMode && request.answerMode !== 'auto' ? request.answerMode : intentMeta.answerModeResolved,
         responseLength: request.responseLength,
-        mathVerified: Boolean(intentMeta.mathHint),
+        // A deterministic hint is not independent verification of the generated answer.
+        mathVerified: false,
         followUpSuggestions: followUps,
       };
       if (intentMeta.programmingLanguage) suggestionItem.programmingLanguage = intentMeta.programmingLanguage;

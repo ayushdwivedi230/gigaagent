@@ -65,7 +65,6 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; icon: IconName }> = 
   { id: 'appearance', label: 'Appearance', icon: 'sparkles' },
   { id: 'ai', label: 'AI', icon: 'wand' },
   { id: 'audio', label: 'Audio', icon: 'mic' },
-  { id: 'ghost', label: 'Ghost Mode', icon: 'ghost' },
   { id: 'privacy', label: 'Privacy & data', icon: 'shield' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'diagnostics', label: 'Diagnostics', icon: 'activity' },
@@ -207,7 +206,6 @@ export function SettingsDialog(p: SettingsDialogProps) {
     if (res?.ok) setTest({ state: 'ok', text: `Diagnostics saved to ${res.value.exportedPath}` });
   };
 
-  const ghostState = ghost?.state ?? 'off';
   const audioAge = (s: 'mic' | 'system'): string => {
     const ms = msSinceAudio(s);
     return !Number.isFinite(ms) ? 'No audio received yet' : ms < 1500 ? 'Receiving audio' : `Last audio ${Math.round(ms / 1000)} s ago`;
@@ -352,10 +350,10 @@ export function SettingsDialog(p: SettingsDialogProps) {
           <Row label="Model" hint="Automatic tries the current Flash models in order and falls back if one is unavailable.">
             <select className="select" value={prefs.ai.model} onChange={(e) => p.onPrefs({ ai: { model: e.target.value } })} aria-label="Gemini model">
               <option value="">Automatic</option>
-              <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (fastest)</option>
-              <option value="gemini-flash-latest">gemini-flash-latest</option>
-              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-              <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (stable, efficient)</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (stable)</option>
+              <option value="gemini-3.6-flash">Gemini 3.6 Flash (stable)</option>
+              <option value="gemini-helium">Gemini Helium</option>
             </select>
           </Row>
           <label className="field">
@@ -433,53 +431,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
       );
       break;
     case 'ghost':
-      body = (
-        <>
-          <Row label="Ghost Mode" hint="Leaves this window out of screen captures made on this computer.">
-            <span className={`chip chip--${ghostState === 'active' ? 'ok' : ghostState === 'error' ? 'warn' : 'quiet'}`}>{ghostState === 'active' ? 'On' : ghostState === 'off' ? 'Off' : ghostState === 'applying' ? 'Applying…' : ghostState === 'unsupported' ? 'Unavailable' : 'Error'}</span>
-            <Toggle checked={ghostState === 'active'} disabled={!ghost || ghost.supported === false || ghostState === 'applying'} onChange={p.onGhost} label="Ghost Mode" />
-          </Row>
-          <Row label="Stealth Cursor (Hide on Screen Share)" hint="Suppresses the OS mouse cursor over GigaAgent so participants on Google Meet, Zoom, and Teams cannot see cursor movement. Renders a private in-app cursor visible only to you.">
-            <Toggle
-              checked={prefs.appearance.stealthCursor ?? true}
-              onChange={(v) => p.onPrefs({ appearance: { stealthCursor: v } })}
-              label="Stealth Cursor"
-            />
-          </Row>
-          <Row label="Decoy Cursor (Frozen on Screen Share)" hint="Leaves a frozen decoy cursor on the background app at the entry point so spectators see a naturally resting cursor while you navigate GigaAgent.">
-            <Toggle
-              checked={prefs.appearance.decoyCursor ?? true}
-              onChange={(v) => p.onPrefs({ appearance: { decoyCursor: v } })}
-              label="Decoy Cursor"
-            />
-          </Row>
-          <Row label="Click-Through Mode" hint="Passes through clicks on non-interactive areas directly to background applications.">
-            <Toggle
-              checked={prefs.layout.clickThrough ?? false}
-              onChange={(v) => p.onPrefs({ layout: { clickThrough: v } })}
-              label="Click-Through Mode"
-            />
-          </Row>
-          {ghost?.error && (
-            <p className="callout callout--warn" role="alert">
-              <Icon name="alert" size={14} />
-              The operating system rejected the request: {ghost.error}
-            </p>
-          )}
-          <h3 className="section-title">What it does — and does not do</h3>
-          <p className="prose">{ghost?.detail ?? 'Status unavailable.'}</p>
-          <ul className="prose">
-            <li>You stay in control: one click turns it on or off, and the choice is remembered.</li>
-            <li>The recording indicator and audio status are always shown to you, whatever this setting is.</li>
-            <li>Use GigaAgent only where recording and AI assistance are permitted, and tell other participants.</li>
-          </ul>
-          <dl className="facts">
-            <div><dt>Platform</dt><dd>{ghost?.platform ?? '—'}</dd></div>
-            <div><dt>OS mechanism</dt><dd>{ghost?.affinityFlag ?? '—'}</dd></div>
-            <div><dt>Last applied</dt><dd>{ghost?.lastAppliedAt ? new Date(ghost.lastAppliedAt).toLocaleString() : '—'}</dd></div>
-          </dl>
-        </>
-      );
+      body = <p className="prose">GigaAgent runs as a visible, focusable desktop application. Use it with permission from all participants.</p>;
       break;
     case 'privacy':
       body = (

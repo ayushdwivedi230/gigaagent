@@ -330,7 +330,7 @@ test('resolveQuickAskRequest picks latest substantive context and rejects insuff
 
 // ───────────────────────── C: Screen capture, confirm & discard ─────────────────────────
 
-test('C invokes screen capture once, guards duplicates, and preserves confirmed context on discard', async () => {
+test('C invokes screen capture once, guards duplicates, and revokes prior screenshot consent on recapture', async () => {
   const h = makeOverlayHarness();
   h.controller.openOverlay();
 
@@ -357,7 +357,7 @@ test('C invokes screen capture once, guards duplicates, and preserves confirmed 
     ],
   };
   const service = new ScreenCaptureService({ capturer: fakeCapturer });
-  const first = await service.capture();
+  const first = await service.capture('screen:0:0');
   assert.equal(first.ok, true);
   if (first.ok) {
     manager.setPending(first.value);
@@ -366,13 +366,13 @@ test('C invokes screen capture once, guards duplicates, and preserves confirmed 
   }
 
   // Capturing a second screen and discarding it preserves the prior confirmed screenshot and turn history.
-  const second = await service.capture();
+  const second = await service.capture('screen:0:0');
   assert.equal(second.ok, true);
   if (second.ok && first.ok) {
     manager.setPending(second.value);
     assert.equal(manager.discard(second.value.id), true);
-    assert.equal(manager.getConfirmed()?.id, first.value.id);
-    assert.equal(manager.getTurns().length, 1);
+    assert.equal(manager.getConfirmed(), null);
+    assert.equal(manager.getTurns().length, 0);
   }
 });
 

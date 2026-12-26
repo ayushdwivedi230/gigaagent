@@ -7,7 +7,7 @@ import { logDiag } from './diagnosticsLogger';
  *
  * The API key travels only in the `x-goog-api-key` header and is never logged.
  */
-export const DEFAULT_GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.8-flash', 'gemini-2.5-flash'] as const;
+export const DEFAULT_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.6-flash'] as const;
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 export type GeminiErrorKind =

@@ -119,6 +119,10 @@ test('ScreenCaptureService enumerates sources and captures single high-res scree
     assert.equal(sourcesRes.value[1]?.isScreen, false);
   }
 
+  // No implicit source selection, even when sources exist.
+  assert.equal((await service.capture()).ok, false);
+  assert.equal((await service.capture('window:missing:0')).ok, false);
+
   // 2. Explicit screenshot capture
   const captureRes = await service.capture('window:999:0');
   assert.equal(captureRes.ok, true);

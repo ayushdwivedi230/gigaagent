@@ -79,7 +79,7 @@ function createFakeWindow(): {
   return { win, calls, state };
 }
 
-test('skipTaskbar, alwaysOnTop (screen-saver), and non-focus-stealing showInactive are preserved across show, hide, minimize, and restore', () => {
+test('Visible desktop window retains ordinary focus and taskbar behavior across lifecycle actions', () => {
   const main = createFakeWindow();
   const qa = createFakeWindow();
   let mode: 'compact' | 'expanded' = 'compact';
@@ -100,42 +100,42 @@ test('skipTaskbar, alwaysOnTop (screen-saver), and non-focus-stealing showInacti
   // Hide never quits and keeps skipTaskbar true
   lc.hide();
   assert.equal(main.state.visible, false);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.skipTaskbar, false);
   assert.equal(quitCalls, 0);
 
   // Show uses showInactive (never steals OS focus), keeps skipTaskbar true & screen-saver level
   lc.show();
   assert.equal(main.state.visible, true);
-  assert.equal(main.state.focused, false);
-  assert.equal(main.state.focusable, false);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.focused, true);
+  assert.equal(main.state.focusable, true);
+  assert.equal(main.state.skipTaskbar, false);
   assert.equal(main.state.alwaysOnTop, true);
   assert.equal(main.state.alwaysOnTopLevel, 'screen-saver');
-  assert.ok(main.calls.includes('showInactive'));
-  assert.ok(!main.calls.includes('focus'));
+  assert.ok(main.calls.includes('show'));
+  assert.ok(main.calls.includes('focus'));
 
   // Minimize and restore keep skipTaskbar true without stealing focus
   lc.minimize();
   assert.equal(main.state.minimized, true);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.skipTaskbar, false);
   assert.equal(quitCalls, 0);
 
   lc.restore();
   assert.equal(main.state.minimized, false);
   assert.equal(main.state.visible, true);
-  assert.equal(main.state.focused, false);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.focused, true);
+  assert.equal(main.state.skipTaskbar, false);
 
   // Expanded mode still honors alwaysOnTopPref and keeps skipTaskbar true
   mode = 'expanded';
   lc.show();
   assert.equal(main.state.alwaysOnTop, true);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.skipTaskbar, false);
 
   alwaysOnTopPref = false;
   lc.show();
   assert.equal(main.state.alwaysOnTop, false);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.skipTaskbar, false);
 });
 
 test('global shortcut toggles hidden/minimized window without terminating app and rejects single letters', () => {
@@ -192,8 +192,8 @@ test('global shortcut toggles hidden/minimized window without terminating app an
   // Hidden -> shortcut still fires and restores visibility via showInactive without stealing OS focus
   registered.get(DEFAULT_PREFERENCES.shortcuts.toggleWindow)!();
   assert.equal(main.state.visible, true);
-  assert.equal(main.state.focused, false);
-  assert.equal(main.state.skipTaskbar, true);
+  assert.equal(main.state.focused, true);
+  assert.equal(main.state.skipTaskbar, false);
   assert.equal(quitCalls, 0);
 
   // Intentional exit destroys auxiliary overlay and quits cleanly
@@ -228,10 +228,10 @@ test('intentional exitApplication destroys auxiliary window and triggers quitApp
   assert.equal(quitCalls, 1);
 });
 
-test('window.ts configures skipTaskbar: true and codebase creates no Tray instance', () => {
+test('window.ts configures normal desktop taskbar and codebase creates no Tray instance', () => {
   const windowSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/window.ts'), 'utf8');
-  assert.match(windowSrc, /skipTaskbar:\s*true/);
-  assert.match(windowSrc, /win\.setSkipTaskbar\(true\)/);
+  assert.match(windowSrc, /skipTaskbar:\s*false/);
+  assert.match(windowSrc, /win\.setSkipTaskbar\(false\)/);
 
   const indexSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/index.ts'), 'utf8');
   assert.doesNotMatch(indexSrc, /\bnew\s+Tray\s*\(/);

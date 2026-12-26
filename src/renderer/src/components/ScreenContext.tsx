@@ -94,7 +94,7 @@ export const ScreenContext = memo(function ScreenContext(p: ScreenContextProps) 
               ))}
             </div>
             <div className="row">
-              <button type="button" className="btn btn--sm" onClick={p.onCapture} disabled={p.capturing}>
+              <button type="button" className="btn btn--sm" onClick={p.onCapture} disabled={p.capturing || !p.selectedSourceId}>
                 <Icon name="refresh" size={13} />
                 Recapture
               </button>
@@ -119,7 +119,7 @@ export const ScreenContext = memo(function ScreenContext(p: ScreenContextProps) 
               <span className="field__label">Source</span>
               <div className="row">
                 <select className="select" value={p.selectedSourceId ?? ''} onChange={(e) => p.onSelectSource(e.target.value || undefined)}>
-                  <option value="">Primary screen</option>
+                  <option value="">Select a screen or window</option>
                   {p.sources.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.isScreen ? 'Screen: ' : 'Window: '}
@@ -133,7 +133,7 @@ export const ScreenContext = memo(function ScreenContext(p: ScreenContextProps) 
               </div>
             </label>
             {!p.active && (
-              <button type="button" className="btn btn--primary" onClick={p.onCapture} disabled={p.capturing}>
+              <button type="button" className="btn btn--primary" onClick={p.onCapture} disabled={p.capturing || !p.selectedSourceId}>
                 {p.capturing ? <span className="spinner" aria-hidden="true" /> : <Icon name="screen" size={14} />}
                 {p.capturing ? 'Capturing…' : 'Capture'}
               </button>

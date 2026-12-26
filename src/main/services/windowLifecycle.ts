@@ -58,28 +58,25 @@ export class WindowLifecycleController {
     const win = this.deps.getMainWindow();
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
-    win.setSkipTaskbar(true);
+    win.setSkipTaskbar(false);
     this.syncAlwaysOnTop(win);
 
-    if (this.deps.focusProtection) {
-      this.deps.focusProtection.showInactive(win);
-    } else if (typeof win.showInactive === 'function') {
-      win.setFocusable?.(false);
-      win.showInactive();
-    }
+    win.setFocusable?.(true);
+    win.show();
+    win.focus();
   }
 
   hide(): void {
     const win = this.deps.getMainWindow();
     if (!win || win.isDestroyed()) return;
-    win.setSkipTaskbar(true);
+    win.setSkipTaskbar(false);
     win.hide();
   }
 
   minimize(): void {
     const win = this.deps.getMainWindow();
     if (!win || win.isDestroyed()) return;
-    win.setSkipTaskbar(true);
+    win.setSkipTaskbar(false);
     win.minimize();
   }
 
@@ -87,15 +84,12 @@ export class WindowLifecycleController {
     const win = this.deps.getMainWindow();
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
-    win.setSkipTaskbar(true);
+    win.setSkipTaskbar(false);
     this.syncAlwaysOnTop(win);
 
-    if (this.deps.focusProtection) {
-      this.deps.focusProtection.showInactive(win);
-    } else if (typeof win.showInactive === 'function') {
-      win.setFocusable?.(false);
-      win.showInactive();
-    }
+    win.setFocusable?.(true);
+    win.show();
+    win.focus();
   }
 
   toggleVisibility(): boolean {
