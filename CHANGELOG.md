@@ -16,3 +16,5 @@
 
 - Added explicit first-run cloud consent with privacy-preserving migration.
 - Restored native API key paste (Ctrl+V and right-click Paste); reserved normal editing shortcuts.
+
+- Visible practice workspace: reviewed question with local Enter shortcut, immediate full-content streaming view, back navigation and reuse of the matching current answer.

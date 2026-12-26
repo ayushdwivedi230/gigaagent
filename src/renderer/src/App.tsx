@@ -327,13 +327,36 @@ export default function App() {
       }
     });
   }, [a.captureScreen, a.selectedSourceId]);
+  const readyQuestion = draft.trim() || recognized?.trim() || '';
+  const readyAnswer = readyQuestion && !practiceFirst && a.activeAnswer?.question?.trim() === readyQuestion && a.activeAnswer.source !== 'heuristic'
+    ? a.activeAnswer : undefined;
+  const readyToAnswer = Boolean(readyQuestion && !a.isGenerating && (!practiceFirst || attempt.trim()));
   const onGenerateNow = useCallback(() => {
     setCompactTab('answer');
     if (a.isGenerating) return;
-    const typed = draft.trim() || a.speakerIntelligence?.recognizedQuestion || a.speakerIntelligence?.pendingQuestionText;
-    if (typed) { onAsk(typed); return; }
+    if (readyAnswer) {
+      a.selectAnswer(readyAnswer);
+      setWorkspaceAnswer(undefined);
+      return;
+    }
+    if (readyQuestion) { onAsk(readyQuestion); return; }
     if (!practiceFirst) void a.generatePendingAnswer();
-  }, [a.isGenerating, a.speakerIntelligence, a.generatePendingAnswer, draft, onAsk, practiceFirst]);
+  }, [a.isGenerating, a.selectAnswer, a.generatePendingAnswer, readyQuestion, readyAnswer, onAsk, practiceFirst]);
+
+  // Enter is local to the focused, visible practice workspace. Never intercept typing,
+  // button activation, dialogs, or shortcuts in another application.
+  useEffect(() => {
+    const onEnter = (event: KeyboardEvent): void => {
+      if (event.key !== 'Enter' || event.repeat || event.isComposing || event.defaultPrevented ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !document.hasFocus() ||
+          settingsOpen || privacySetup || a.pendingScreenshot || !readyToAnswer) return;
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, button, a, summary, [role="button"], [role="tab"], [contenteditable], [role="dialog"]')) return;
+      event.preventDefault();
+      onGenerateNow();
+    };
+    window.addEventListener('keydown', onEnter);
+    return () => window.removeEventListener('keydown', onEnter);
+  }, [settingsOpen, privacySetup, a.pendingScreenshot, readyToAnswer, onGenerateNow]);
   const onClearAllContext = useCallback(() => {
     void a.clearConversationContext();
     a.clearLiveSegments();
@@ -538,6 +561,10 @@ export default function App() {
             <Icon name="sparkles" size={13} />
             {a.streaming ? 'AI generating' : a.activeAnswer?.source === 'heuristic' ? 'Local tip' : 'AI answer'}
           </span>
+          <button type="button" className="btn btn--xs" onClick={() => { setWorkspaceAnswer(answerIdentity); setCompactTab('answer'); }}>Back to workspace</button>
+          <button type="button" className="btn btn--xs" disabled={a.isGenerating || answerIndex < 0 || answerIndex >= sessionAnswers.length - 1} onClick={() => onSelectAnswer(sessionAnswers[answerIndex + 1]!)}>Previous</button>
+          <button type="button" className="btn btn--xs" disabled={a.isGenerating || answerIndex <= 0} onClick={() => onSelectAnswer(sessionAnswers[answerIndex - 1]!)}>Next</button>
+          {readyToAnswer && !readyAnswer && <div className="answer-status__next"><span title={readyQuestion}>{readyQuestion}</span><button type="button" className="btn btn--xs btn--primary" onClick={onGenerateNow}>Next question - Enter</button></div>}
           {isRunning && (
             <div className="answer-status__controls">
               <button type="button" className="btn btn--xs btn--ghost" onClick={() => void a.setPaused(!snapshot.paused)}>
@@ -576,13 +603,14 @@ export default function App() {
         />
       )}
 
-      <section className="question-workspace" aria-label="Question workspace">
+      {!answerFocused && <section className="question-workspace" aria-label="Question workspace">
         <div className="question-workspace__heading">
           <strong>Current question</strong>
-          <span role="status">{a.isGenerating ? 'Generating' : recognized ? 'Recognized · review before generating' : 'Ready'}</span>
+          <span role="status">{a.isGenerating ? 'Generating' : readyToAnswer ? 'Question ready - press Enter' : 'Waiting for a question'}</span>
         </div>
         {latestSpeech && <p className="question-workspace__speech">Latest speech · {latestSpeech.speaker === 'system' ? 'External speaker' : 'Microphone'} · {latestSpeech.isFinal ? 'Final' : 'Interim'}: {latestSpeech.text}</p>}
         <p className="question-workspace__recognized">{recognized || a.streaming?.question || a.activeAnswer?.question || 'Start a permitted practice session or enter your question.'}</p>
+        {readyToAnswer && <button type="button" className="btn btn--primary question-workspace__ready" onClick={onGenerateNow} aria-keyshortcuts="Enter">{readyAnswer ? 'View answer' : 'Generate answer'} <kbd>Enter</kbd></button>}
         {recognized && <button type="button" className="btn btn--xs" onClick={() => { setDraft(recognized); focusAsk(); }}>Edit recognized question</button>}
         <label className="question-workspace__mode">Response mode
           <select className="select" value={practiceFirst ? 'practice' : prefs.ai.autoAnswer ? 'auto' : 'manual'}
@@ -593,12 +621,12 @@ export default function App() {
         {practiceFirst && <textarea className="input" aria-label="Your practice answer" placeholder="Try answering independently first" value={attempt} onChange={e => setAttempt(e.target.value)} rows={2} />}
         {askBar}
         <div className="question-workspace__nav">
-          <button className="btn btn--xs" type="button" disabled={!answerIdentity} onClick={() => { setWorkspaceAnswer(answerIdentity); setCompactTab('answer'); }}>Back to workspace</button>
+          <button className="btn btn--xs" type="button" disabled={!answerIdentity} onClick={() => { setWorkspaceAnswer(undefined); setCompactTab('answer'); }}>Open full answer</button>
           <button className="btn btn--xs" type="button" disabled={a.isGenerating || answerIndex < 0 || answerIndex >= sessionAnswers.length - 1} onClick={() => onSelectAnswer(sessionAnswers[answerIndex + 1]!)}>Previous answer</button>
           <button className="btn btn--xs" type="button" disabled={a.isGenerating || answerIndex <= 0} onClick={() => onSelectAnswer(sessionAnswers[answerIndex - 1]!)}>Next answer</button>
           {a.activeAnswer && !a.streaming && <span>{a.activeAnswer.source === 'heuristic' ? 'Local suggestion' : a.activeAnswer.source === 'gemini' ? 'Gemini response' : 'Saved response'}</span>}
         </div>
-      </section>
+      </section>}
 
       {a.notice && (
         <div className={`notice notice--${a.notice.kind}`} role={a.notice.kind === 'error' ? 'alert' : 'status'}>

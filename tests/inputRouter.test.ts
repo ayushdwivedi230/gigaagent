@@ -225,3 +225,14 @@ test('Question input uses a native textarea without system-level key routing', (
   assert.match(askBarSrc, /e\.nativeEvent\.isComposing/);
   assert.doesNotMatch(appSrc, /enterTypingMode|exitTypingMode|Alt\+Click/);
 });
+
+
+test('Visible practice workspace reserves Enter for reviewed questions and gives answers the full content area', () => {
+  const source = fs.readFileSync(path.join(path.resolve(__dirname, '..'), 'src', 'renderer', 'src', 'App.tsx'), 'utf8');
+  assert.match(source, /Question ready - press Enter/);
+  assert.match(source, /!document\.hasFocus\(\)/);
+  assert.match(source, /event\.isComposing/);
+  assert.match(source, /!answerFocused && <section className="question-workspace"/);
+  assert.match(source, /<main className="answer-focus">/);
+  assert.match(source, /Back to workspace/);
+});

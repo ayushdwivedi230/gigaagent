@@ -607,3 +607,10 @@ button.card:hover { border-color: var(--border-strong); background: var(--surfac
 .question-workspace__mode { display:flex; gap:8px; align-items:center; }
 .question-workspace .ask { padding:0; }
 .question-workspace textarea { resize:vertical; min-height: 32px; width:100%; }
+
+.question-workspace__ready { justify-self: start; display: inline-flex; gap: 10px; align-items: center; }
+.question-workspace__ready kbd { border: 1px solid currentColor; border-radius: 4px; padding: 1px 6px; font-size: 11px; }
+.answer-status { flex-wrap: wrap; }
+
+.answer-status__next { display:flex; flex:1 1 240px; min-width:0; align-items:center; gap:8px; }
+.answer-status__next span { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
