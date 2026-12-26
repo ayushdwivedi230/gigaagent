@@ -306,6 +306,7 @@ export interface AiSettings {
 }
 
 export interface PrivacySettings {
+  setupComplete?: boolean;
   allowCloudAi: boolean;
   allowCloudScreenshots: boolean;
   allowCloudTranscription: boolean;

@@ -340,7 +340,7 @@ test('orchestrator: streams, tags the answer with format/requestId, and can be c
 
 function serviceWith(fetchImpl: (url: string) => Promise<Response>, extra: Partial<ConstructorParameters<typeof SuggestionService>[0]> = {}) {
   const settings = new SettingsService(null, null);
-  settings.saveSettings({ geminiApiKey: 'test-key' });
+  settings.saveSettings({ geminiApiKey: 'test-key', preferences: { privacy: { setupComplete: true, allowCloudAi: true } } });
   const emitted: SuggestionItem[] = [];
   const deltas: Array<[string, string]> = [];
   const service = new SuggestionService({
@@ -428,7 +428,7 @@ test('mode tools: every mode has real tools; prompts are grounded; transcript is
   const { service, emitted } = serviceWith(async () => sse([frame('TITLE: Actions\n\n| Task | Owner | Due |\n|---|---|---|\n| Send report | Priya | Friday |')]), {
     getTranscriptText: () => 'Other speaker: Priya will send the report by Friday.\nYou: Great, thanks.',
   });
-  const none = await new SuggestionService({ settingsService: (() => { const s = new SettingsService(null, null); s.saveSettings({ geminiApiKey: 'k' }); return s; })(), onSuggestion: () => {} }).runTool({ tool: 'meeting-summary' });
+  const none = await new SuggestionService({ settingsService: (() => { const s = new SettingsService(null, null); s.saveSettings({ geminiApiKey: 'k', preferences: { privacy: { setupComplete: true, allowCloudAi: true } } }); return s; })(), onSuggestion: () => {} }).runTool({ tool: 'meeting-summary' });
   assert.ok(!none.ok && /not enough transcript/i.test(none.error.message));
   const res = await service.runTool({ tool: 'action-items', requestId: 'tool-1' });
   assert.ok(res.ok);

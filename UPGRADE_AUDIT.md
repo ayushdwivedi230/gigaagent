@@ -48,15 +48,17 @@ evasion or covert mode is part of this upgrade.
 - Regression tests updated for native focused input, normal taskbar behavior
   and stale screenshot handling.
 
+- First-run opt-in consent: all cloud features default off; legacy settings without explicit consent are migrated to off.
+
 ## Validation
 
-- `npm test`: 193 passed, zero failed.
+- `npm test`: 194 passed, zero failed.
 - `npm run typecheck`: passed.
 - `npm run build`: passed.
 - `npm audit`: attempted, registry DNS unavailable; dependency advisories
   not verified.
 - No live Gemini/Deepgram credentials used. Windows runtime UX, real device
-  disconnection, end-to-end streaming, and Windows installer remain unverified.
+  disconnection, end-to-end streaming, and Windows installer remain unverified. Packaging attempted but required GitHub downloads failed DNS resolution; no installer was produced.
 - No performance benchmark is claimed; production asset sizes are not runtime
   memory or latency benchmarks.
 
@@ -67,7 +69,7 @@ evasion or covert mode is part of this upgrade.
    streaming and cancellation with mocked provider IPC; ensure readiness is
    acknowledged by the rendered workspace. Finish searchable answer history
    with confirmed individual deletion.
-2. Add opt-in first-run privacy setup and review every remaining data flow;
+2. Review every remaining data flow;
    enforce per-window IPC allowlists and stricter screenshot IDs across all
    entry points; remove inactive legacy modules and native build artifacts
    after confirming no references remain.

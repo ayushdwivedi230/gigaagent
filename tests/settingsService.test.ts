@@ -10,6 +10,7 @@ test('SettingsService loads defaults when file does not exist', () => {
   const service = new SettingsService(null, null);
   const settings = service.getSettings();
   assert.equal(settings.sttProvider, 'deepgram');
+  assert.deepEqual(service.getPreferences().privacy, { setupComplete: false, allowCloudAi: false, allowCloudScreenshots: false, allowCloudTranscription: false });
 });
 
 test('SettingsService saves and loads settings with encryption adapter', () => {
@@ -54,3 +55,16 @@ test('SettingsService saves and loads settings with encryption adapter', () => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+
+test('legacy privacy defaults require a new explicit selection', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'giga-consent-'));
+  const file = path.join(dir, 'settings.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify({ preferences: { privacy: { allowCloudAi: true, allowCloudScreenshots: true, allowCloudTranscription: true } } }));
+    const service = new SettingsService(file, null);
+    assert.equal(service.getPreferences().privacy.allowCloudAi, false);
+    service.saveSettings({ preferences: { privacy: { setupComplete: true, allowCloudAi: true } } });
+    assert.equal(new SettingsService(file, null).getPreferences().privacy.allowCloudAi, true);
+    assert.equal(new SettingsService(file, null).getPreferences().privacy.allowCloudTranscription, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -4,6 +4,7 @@ import { resolveQuickAskRequest } from '@shared/quickAction';
 import type { AnswerAction, AnswerFormat, AnswerMode, LibraryItem, ResponseLength, SessionMode, SourceKind, SuggestionItem } from '@shared/types';
 import { useAssistant } from './state/useAssistant';
 import { AnswerPanel } from './components/AnswerPanel';
+import { Dialog } from './components/Dialog';
 import { AskBar } from './components/AskBar';
 import { HistoryPanel } from './components/HistoryPanel';
 import { Icon } from './components/Icon';
@@ -64,6 +65,8 @@ export default function App() {
   const isRunning = snapshot.status === 'active';
 
   const [draft, setDraft] = useState('');
+  const [privacyChoices, setPrivacyChoices] = useState({ allowCloudAi: false, allowCloudTranscription: false, allowCloudScreenshots: false });
+  const privacySetup = a.ready && Boolean(a.settings) && !prefs.privacy.setupComplete;
   const [practiceFirst, setPracticeFirst] = useState(false);
   const [attempt, setAttempt] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -138,9 +141,10 @@ export default function App() {
   }, []);
 
   const toggleSession = useCallback(() => {
+    if (privacySetup) return;
     if (snapshot.status === 'idle') void a.start(mode, source);
     else if (snapshot.status === 'active') void a.stop();
-  }, [a.start, a.stop, mode, snapshot.status, source]);
+  }, [a.start, a.stop, mode, snapshot.status, source, privacySetup]);
 
   const toggleGhost = useCallback(() => {
     void a.setGhost(!(a.ghost?.state === 'active'));
@@ -151,6 +155,7 @@ export default function App() {
   // ── In-window keyboard shortcuts ─────────────────────────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (privacySetup) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (key === '3' && !mod && !e.altKey && !e.shiftKey && !e.repeat && answerIdentity
@@ -181,11 +186,11 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [a.cancel, a.isGenerating, a.pendingScreenshot, answerIdentity, focusAsk, isTypingActive, openSettings, settingsOpen, toggleAnswerView, toggleGhost, toggleSession, toggleWindow]);
+  }, [a.cancel, a.isGenerating, a.pendingScreenshot, answerIdentity, focusAsk, isTypingActive, openSettings, settingsOpen, toggleAnswerView, toggleGhost, toggleSession, toggleWindow, privacySetup]);
 
   // ── Global shortcuts relayed from the main process ───────────────────────
   useEffect(() => {
-    if (!a.shortcut) return;
+    if (!a.shortcut || privacySetup) return;
     if (a.shortcut.action === 'toggle-answer-view') toggleAnswerView();
     else if (a.shortcut.action === 'quick-ask') focusAsk();
     else {
@@ -199,7 +204,7 @@ export default function App() {
   // ── Quick Action overlay commands relayed from the main process ─────────
   useEffect(() => {
     const cmd = a.quickActionCommand;
-    if (!cmd) return;
+    if (!cmd || privacySetup) return;
 
     void (async () => {
       switch (cmd.command) {
@@ -701,6 +706,17 @@ export default function App() {
         {a.announcement}
       </div>
 
+      <Dialog open={privacySetup} title="Set your privacy preferences" size="sm"
+        description="All cloud features are off until you choose. Record only with participants' permission."
+        onClose={() => void a.updatePrefs({ privacy: { setupComplete: true, allowCloudAi: false, allowCloudTranscription: false, allowCloudScreenshots: false } })}
+        footer={<button className="btn btn--primary" type="button" onClick={() => void a.updatePrefs({ privacy: { ...privacyChoices, setupComplete: true, allowCloudScreenshots: privacyChoices.allowCloudAi && privacyChoices.allowCloudScreenshots } })}>Save choices</button>}>
+        <div className="stack">
+          <label><input type="checkbox" checked={privacyChoices.allowCloudTranscription} onChange={e => setPrivacyChoices(p => ({ ...p, allowCloudTranscription: e.target.checked }))} /> Send authorized audio to Deepgram for transcription.</label>
+          <label><input type="checkbox" checked={privacyChoices.allowCloudAi} onChange={e => setPrivacyChoices(p => ({ ...p, allowCloudAi: e.target.checked }))} /> Send questions and relevant context to Google Gemini.</label>
+          <label><input type="checkbox" disabled={!privacyChoices.allowCloudAi} checked={privacyChoices.allowCloudAi && privacyChoices.allowCloudScreenshots} onChange={e => setPrivacyChoices(p => ({ ...p, allowCloudScreenshots: e.target.checked }))} /> Allow only individually previewed and confirmed screenshots to be sent to Gemini.</label>
+          <p className="muted">You can change these choices anytime in Settings → Privacy &amp; data.</p>
+        </div>
+      </Dialog>
       <SettingsDialog
         open={settingsOpen}
         section={section}

@@ -13,3 +13,5 @@
 - Stable Gemini model defaults; diagnostic payload filtering and log rotation.
 - Normal desktop focus/taskbar behavior; legacy concealment controls disabled.
 - See UPGRADE_AUDIT.md for scope and validation.
+
+- Added explicit first-run cloud consent with privacy-preserving migration.

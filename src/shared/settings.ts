@@ -25,7 +25,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     customInstructions: '',
     activeProfileId: null,
   },
-  privacy: { allowCloudAi: true, allowCloudScreenshots: true, allowCloudTranscription: true },
+  privacy: { setupComplete: false, allowCloudAi: false, allowCloudScreenshots: false, allowCloudTranscription: false },
   shortcuts: {
     toggleWindow: 'CommandOrControl+Shift+G',
     quickAsk: 'CommandOrControl+Shift+K',
@@ -138,6 +138,7 @@ export function sanitizePreferences(input: unknown, base: Preferences = DEFAULT_
         profileId === null ? null : typeof profileId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(profileId) ? profileId : base.ai.activeProfileId,
     },
     privacy: {
+      setupComplete: bool(p.setupComplete, base.privacy.setupComplete ?? false),
       allowCloudAi: bool(p.allowCloudAi, base.privacy.allowCloudAi),
       allowCloudScreenshots: bool(p.allowCloudScreenshots, base.privacy.allowCloudScreenshots),
       allowCloudTranscription: bool(p.allowCloudTranscription, base.privacy.allowCloudTranscription),

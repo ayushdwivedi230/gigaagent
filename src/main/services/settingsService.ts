@@ -104,7 +104,7 @@ export class SettingsService {
       sttProvider: 'deepgram',
       sttApiKey: process.env.DEEPGRAM_API_KEY || '',
       geminiApiKey: process.env.GEMINI_API_KEY || '',
-      screenShareInvisibility: true,
+      screenShareInvisibility: false,
       startWithWindows: false,
       preferences: DEFAULT_PREFERENCES,
     };
@@ -139,8 +139,9 @@ export class SettingsService {
           ? parsed.sttProvider
           : 'deepgram';
 
-      const screenShareInvisibility =
-        parsed.screenShareInvisibility !== undefined ? Boolean(parsed.screenShareInvisibility) : true;
+      const screenShareInvisibility = false;
+      const preferences = sanitizePreferences(parsed.preferences);
+      if (!preferences.privacy.setupComplete) preferences.privacy = { ...DEFAULT_PREFERENCES.privacy };
       const startWithWindows = parsed.startWithWindows === true;
 
       return {
@@ -149,7 +150,7 @@ export class SettingsService {
         geminiApiKey,
         screenShareInvisibility,
         startWithWindows,
-        preferences: sanitizePreferences(parsed.preferences),
+        preferences,
       };
     } catch {
       // Corrupted settings file: keep a copy for support and start from defaults.

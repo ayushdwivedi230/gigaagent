@@ -38,7 +38,7 @@ function createInterviewHarness(
   fetchImpl?: (url: string, init: { body?: string; signal?: AbortSignal }) => Promise<Response>,
 ) {
   const settings = new SettingsService(null, null);
-  settings.saveSettings({ geminiApiKey: 'test-key' });
+  settings.saveSettings({ geminiApiKey: 'test-key', preferences: { privacy: { setupComplete: true, allowCloudAi: true } } });
   const emitted: SuggestionItem[] = [];
   const prompts: string[] = [];
 
@@ -556,7 +556,7 @@ test('Simulated multi-speaker interview persists speaker roles in SQLite and sup
   });
 
   const settings = new SettingsService(null, null);
-  settings.saveSettings({ geminiApiKey: 'test-key' });
+  settings.saveSettings({ geminiApiKey: 'test-key', preferences: { privacy: { setupComplete: true, allowCloudAi: true } } });
   const answers: SuggestionItem[] = [];
   let geminiCalls = 0;
 

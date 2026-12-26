@@ -6,8 +6,8 @@ A Windows desktop copilot (Electron + React + TypeScript) for **mock interviews,
 
 **Principles**
 - Recording is always visible to you: session bar, window title and taskbar.
-- **Ghost Mode** uses the operating system's window capture-exclusion flag so this window is left out of screen captures made on this computer. It is a privacy control, not a way to be undetectable: it does not hide the app from Task Manager, monitoring/proctoring software or a camera. Use the app only where recording and AI assistance are allowed, and tell other participants.
-- Data stays on this computer except what you send to Gemini / Deepgram with your own keys; each can be switched off in Settings → Privacy.
+- The app remains visible and focusable; capture exclusion and system-wide keyboard interception are disabled. Use it only where recording and AI assistance are permitted, with participants informed.
+- The first-run privacy setup defaults all cloud services off. Choose independently whether to send authorized audio to Deepgram, text to Gemini, or selected screenshots to Gemini; change choices in Settings → Privacy.
 
 See CHANGELOG.md, MASTER_ARCHITECTURE.md, SECURITY_REPORT.md.
 
