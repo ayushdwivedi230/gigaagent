@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { parseMarkdown } from '@shared/markdown';
 import type { Block, Inline } from '@shared/markdown';
 import { Icon } from './Icon';
+import { highlightCode } from '../state/codeHighlight';
 
 function renderInline(nodes: Inline[], keyPrefix: string): ReactNode[] {
   return nodes.map((n, i) => {
@@ -29,6 +30,7 @@ function renderInline(nodes: Inline[], keyPrefix: string): ReactNode[] {
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const tokens = useMemo(() => highlightCode(code, lang), [code, lang]);
   const copy = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(code);
@@ -48,7 +50,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         </button>
       </div>
       <pre tabIndex={0}>
-        <code>{code}</code>
+        <code>{tokens.map((token, i) => token.kind === 'plain' ? token.text : <span className={`code-token--${token.kind}`} key={i}>{token.text}</span>)}</code>
       </pre>
     </div>
   );

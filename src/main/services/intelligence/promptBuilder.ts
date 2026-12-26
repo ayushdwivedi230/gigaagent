@@ -165,6 +165,7 @@ export class PromptBuilder {
     if (customInstructions) {
       extras.push(`User style preferences (follow unless they conflict with accuracy rules):\n"""\n${customInstructions}\n"""`);
     }
+    if (!onlyCodeRequested) extras.push('For study and mock practice: answer every explicit subquestion in order; state assumptions briefly; distinguish facts from examples; avoid repeating context unless it resolves a reference. Use readable mathematical notation and units; when uncertain, say what information would resolve it.');
     extras.push(HONESTY_RULES);
 
     if (options.output === 'markdown') {

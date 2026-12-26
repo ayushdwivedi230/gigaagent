@@ -462,3 +462,20 @@ test('30. End-to-End Orchestration: Generates structured suggestion with follow-
   assert.ok(Array.isArray(suggestion.followUpSuggestions));
   assert.ok(suggestion.followUpSuggestions.length > 0);
 });
+
+
+test('Context remains bounded during a long study session and resets cleanly', () => {
+  const context = new ConversationContextManager();
+  const classifier = new IntentClassifier();
+  for (let i = 0; i < 65; i++) {
+    const meta = { ...classifier.classify('Explain an index'), relevantEntities: [`topic-${i}`], detectedQuestion: `Question ${i}`, needsAnswer: true };
+    context.addTurn('system', 'x'.repeat(5000), meta);
+  }
+  const state = context.getSnapshot();
+  assert.ok(state.recentTurns.length <= 20);
+  assert.ok(Object.keys(state.importantEntities).length <= 50);
+  assert.ok(state.unresolvedQuestions.length <= 20);
+  assert.ok(state.recentTurns.every(turn => turn.text.length <= 2000));
+  context.reset();
+  assert.equal(context.getSnapshot().recentTurns.length, 0);
+});

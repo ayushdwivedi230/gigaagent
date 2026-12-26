@@ -4,6 +4,8 @@ import { resolveQuickAskRequest } from '@shared/quickAction';
 import type { AnswerAction, AnswerFormat, AnswerMode, LibraryItem, ResponseLength, SessionMode, SourceKind, SuggestionItem } from '@shared/types';
 import { useAssistant } from './state/useAssistant';
 import { AnswerPanel } from './components/AnswerPanel';
+import { FullAnswerReader } from './components/FullAnswerReader';
+import { readyAnswerForQuestion, readerShortcut } from './state/answerReader';
 import { AskBar } from './components/AskBar';
 import { HistoryPanel } from './components/HistoryPanel';
 import { Icon } from './components/Icon';
@@ -76,9 +78,22 @@ export default function App() {
   const [isTypingActive, setIsTypingActive] = useState(false);
   const [answerTranscriptOpen, setAnswerTranscriptOpen] = useState(false);
   const moreRef = useRef<HTMLDetailsElement>(null);
-  const [workspaceAnswer, setWorkspaceAnswer] = useState<string>();
-  const answerIdentity = a.streaming?.requestId ?? a.activeAnswer?.requestId ?? a.activeAnswer?.id;
-  const answerFocused = Boolean(answerIdentity && workspaceAnswer !== answerIdentity) && !a.pendingScreenshot;
+  const [readerAnswer, setReaderAnswer] = useState<SuggestionItem | null>(null);
+  const [questionEdit, setQuestionEdit] = useState<string | null>(null);
+  const [manualQuestion, setManualQuestion] = useState<string | null>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const sessionId = snapshot.activeSession?.id;
+  const recognizedQuestion = a.speakerIntelligence?.recognizedQuestion?.trim() || '';
+  const pendingQuestion = a.speakerIntelligence?.pendingQuestionText?.trim() || '';
+  const collecting = a.speakerIntelligence?.phase === 'collecting_utterance' || a.speakerIntelligence?.phase === 'evaluating_completeness';
+  const questionAtTop = questionEdit ?? (a.streaming?.question || (collecting ? pendingQuestion : manualQuestion || recognizedQuestion) || a.pipelineStatus?.question || a.activeAnswer?.question || '');
+  const readyAnswer = readyAnswerForQuestion(a.activeAnswer, questionAtTop, sessionId, a.isGenerating || collecting || a.pipelineStatus?.stage === 'generating' || a.pipelineStatus?.stage === 'analysing_question' || a.pipelineStatus?.stage === 'verifying_calculation');
+  const answerIdentity = readyAnswer?.id;
+  const answerFocused = Boolean(readerAnswer && !a.pendingScreenshot);
+  const readerHistory = useMemo(() => { const entries = [...a.answers, ...(a.viewing?.suggestions ?? [])]; return entries.filter((item, index) => item.content.trim() && (!readerAnswer || item.sessionId === readerAnswer.sessionId) && entries.findIndex(other => other.id === item.id) === index); }, [a.answers, a.viewing, readerAnswer?.sessionId]);
+  const readerIndex = readerHistory.findIndex(item => item.id === readerAnswer?.id);
+  useEffect(() => { setReaderAnswer(null); setQuestionEdit(null); setManualQuestion(null); scrollPositions.current.clear(); }, [sessionId]);
+  useEffect(() => { setQuestionEdit(null); setManualQuestion(null); }, [recognizedQuestion]);
   const answerRequest = a.streaming?.requestId;
   const answerId = a.activeAnswer?.id;
 
@@ -87,11 +102,27 @@ export default function App() {
   }, [answerRequest, answerId]);
   const askRef = useRef<HTMLElement>(null);
 
+  const openReadyAnswer = useCallback(() => {
+    if (!readyAnswer || settingsOpen || isTypingActive || a.pendingScreenshot) return;
+    setReaderAnswer(readyAnswer);
+  }, [readyAnswer, settingsOpen, isTypingActive, a.pendingScreenshot]);
+  const backToWorkspace = useCallback(() => setReaderAnswer(null), []);
   const toggleAnswerView = useCallback(() => {
-    if (!answerIdentity || a.pendingScreenshot || settingsOpen || isTypingActive) return;
-    setAnswerTranscriptOpen(false);
-    setWorkspaceAnswer((current) => current === answerIdentity ? undefined : answerIdentity);
-  }, [answerIdentity, a.pendingScreenshot, settingsOpen, isTypingActive]);
+    if (answerFocused) backToWorkspace(); else openReadyAnswer();
+  }, [answerFocused, backToWorkspace, openReadyAnswer]);
+  useEffect(() => {
+    const onReaderKey = (e: KeyboardEvent) => {
+      const editable = e.target instanceof Element && Boolean(e.target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="dialog"]') || (e.key === 'Enter' && e.target.closest('button, a, summary, [role="button"], [role="tab"]')));
+      const action = readerShortcut({ key: e.key, repeat: e.repeat, isComposing: e.isComposing, defaultPrevented: e.defaultPrevented,
+        ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, focused: document.hasFocus(), editable,
+        blocked: settingsOpen || isTypingActive || Boolean(a.pendingScreenshot), viewing: answerFocused, ready: Boolean(readyAnswer) });
+      if (!action) return;
+      e.preventDefault();
+      if (action === 'open') openReadyAnswer(); else backToWorkspace();
+    };
+    window.addEventListener('keydown', onReaderKey);
+    return () => window.removeEventListener('keydown', onReaderKey);
+  }, [settingsOpen, isTypingActive, a.pendingScreenshot, answerFocused, readyAnswer, openReadyAnswer, backToWorkspace]);
 
   // ── Smart Click-Through & Cursor Passthrough ─────────────────────────────
   useMousePassthrough({
@@ -125,6 +156,7 @@ export default function App() {
   }, [prefs.appearance]);
 
   const focusAsk = useCallback(() => {
+    setReaderAnswer(null);
     setCompactTab('answer');
     if (moreRef.current) moreRef.current.open = true;
     void winApi?.inputRouter?.setEnabled(true);
@@ -151,7 +183,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent): void => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
-      if (key === '3' && !mod && !e.altKey && !e.shiftKey && !e.repeat && answerIdentity
+      if (key === '3' && !mod && !e.altKey && !e.shiftKey && !e.repeat && (answerIdentity || answerFocused)
         && !(e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) {
         if (!isTypingActive && !settingsOpen && !a.pendingScreenshot) {
           e.preventDefault();
@@ -181,7 +213,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [a.cancel, a.isGenerating, a.pendingScreenshot, answerIdentity, focusAsk, isTypingActive, openSettings, settingsOpen, toggleAnswerView, toggleGhost, toggleSession, toggleWindow]);
+  }, [a.cancel, a.isGenerating, a.pendingScreenshot, answerIdentity, answerFocused, focusAsk, isTypingActive, openSettings, settingsOpen, toggleAnswerView, toggleGhost, toggleSession, toggleWindow]);
 
   // Clicking anywhere outside AskBar disables non-activating keyboard routing immediately.
   useEffect(() => {
@@ -293,6 +325,8 @@ export default function App() {
 
   const onAsk = useCallback(
     (question: string) => {
+      setManualQuestion(question.trim());
+      setQuestionEdit(null);
       setCompactTab('answer');
       void a.ask(question);
     },
@@ -335,14 +369,18 @@ export default function App() {
   }, [a.captureScreen]);
   const onGenerateNow = useCallback(() => {
     setCompactTab('answer');
-    const typed = draft.trim();
+    if (a.isGenerating) return;
+    if (readyAnswer && !draft.trim() && questionEdit === null) { openReadyAnswer(); return; }
+    const typed = (questionEdit ?? draft).trim();
     if (typed) {
+      setManualQuestion(typed);
+      setQuestionEdit(null);
       void a.ask(typed);
       setDraft('');
       return;
     }
     void a.generatePendingAnswer();
-  }, [a.ask, a.generatePendingAnswer, draft]);
+  }, [a.ask, a.generatePendingAnswer, a.isGenerating, draft, questionEdit, readyAnswer, openReadyAnswer]);
   const onClearAllContext = useCallback(() => {
     void a.clearConversationContext();
     a.clearLiveSegments();
@@ -364,8 +402,9 @@ export default function App() {
   );
   const onOpenLibraryItem = useCallback(
     (item: LibraryItem) => {
-      a.selectAnswer({ id: `lib_${item.id}`, sessionId: item.sessionId ?? 'library', createdAt: item.updatedAt, type: 'key_point', title: item.title, content: item.content, source: 'test', ...(item.question ? { question: item.question } : {}) });
-      setCompactTab('answer');
+      const saved: SuggestionItem = { id: `lib_${item.id}`, sessionId: item.sessionId ?? 'library', createdAt: item.updatedAt, type: 'key_point', title: item.title, content: item.content, source: 'test', ...(item.question ? { question: item.question } : {}) };
+      a.selectAnswer(saved);
+      if (saved.content.trim()) setReaderAnswer(saved);
     },
     [a.selectAnswer],
   );
@@ -379,7 +418,7 @@ export default function App() {
   const onSelectAnswer = useCallback(
     (answer: SuggestionItem) => {
       a.selectAnswer(answer);
-      setCompactTab('answer');
+      if (answer.content.trim()) setReaderAnswer(answer);
     },
     [a.selectAnswer],
   );
@@ -440,7 +479,7 @@ export default function App() {
       canGenerateAnswer={canGenerateAnswer}
       transcriptOpen={answerTranscriptOpen}
       moreRef={moreRef}
-      composer={answerFocused ? askBar : null}
+      composer={null}
       onToggleTranscript={() => {
         if (moreRef.current) moreRef.current.open = false;
         setAnswerTranscriptOpen((open) => !open);
@@ -533,30 +572,13 @@ export default function App() {
         onToggleWindowMode={toggleWindow}
         onOpenSettings={() => openSettings()}
         answerFocused={answerFocused}
-        onToggleAnswerView={answerIdentity && !a.pendingScreenshot ? toggleAnswerView : undefined}
+        onToggleAnswerView={(answerFocused || answerIdentity) && !a.pendingScreenshot ? toggleAnswerView : undefined}
         onHide={() => winApi?.window.hide()}
         onMinimize={() => winApi?.window.minimize()}
         onExit={() => winApi?.window.exit()}
       />
-      {answerFocused ? (
-        <section className="answer-status" aria-label="Session and AI status">
-          <span className={isRunning && !snapshot.paused && snapshot.activeSession?.source !== 'demo' ? 'answer-status__recording' : undefined}>
-            {!isRunning ? 'Not recording' : snapshot.paused ? 'Listening paused' : snapshot.activeSession?.source === 'demo' ? 'Demo session' : 'Recording'}
-          </span>
-          <span className="answer-status__ai">
-            <Icon name="sparkles" size={13} />
-            {a.streaming ? 'AI generating' : a.activeAnswer?.source === 'heuristic' ? 'Local tip' : 'AI answer'}
-          </span>
-          {isRunning && (
-            <div className="answer-status__controls">
-              <button type="button" className="btn btn--xs btn--ghost" onClick={() => void a.setPaused(!snapshot.paused)}>
-                {snapshot.paused ? 'Resume' : 'Pause'}
-              </button>
-              <button type="button" className="btn btn--xs btn--ghost" onClick={toggleSession}>Stop session</button>
-            </div>
-          )}
-        </section>
-      ) : (
+      {readerAnswer && answerFocused && <FullAnswerReader answer={readerAnswer} saved={a.isSaved(readerAnswer)} recording={isRunning && snapshot.activeSession?.source !== 'demo'} paused={Boolean(snapshot.paused)} previous={readerIndex >= 0 ? readerHistory[readerIndex + 1] : undefined} next={readerIndex > 0 ? readerHistory[readerIndex - 1] : undefined} onBack={backToWorkspace} onSelect={setReaderAnswer} onSave={onSaveAnswer} scrollPositions={scrollPositions.current} />}
+      <div className="reader-workspace" hidden={answerFocused}>
         <SessionBar
           snapshot={snapshot}
           mode={mode}
@@ -570,13 +592,13 @@ export default function App() {
           onPause={(paused) => void a.setPaused(paused)}
           onCaptureScreen={onCaptureAndPreview}
         />
-      )}
 
-      {!answerFocused && (isRunning || a.pipelineStatus) && (
+      {(isRunning || a.pipelineStatus) && (
         <SpeakerStatusBar
           info={a.speakerIntelligence}
           pipelineStatus={a.pipelineStatus}
           isGenerating={a.isGenerating}
+          answerReady={Boolean(readyAnswer)}
           onSetRole={(speakerId, role) => void a.setSpeakerRole(speakerId, role)}
           onStartCalibration={(inPerson) => void a.startSpeakerCalibration(inPerson)}
           onFinishCalibration={(id) => void a.finishSpeakerCalibration(id)}
@@ -584,6 +606,16 @@ export default function App() {
           onGenerateAnswer={onGenerateNow}
         />
       )}
+
+      <section className="question-review" aria-label="Latest recognized question">
+        <div className="question-review__header"><strong>{collecting ? 'Transcribing question' : 'Current question'}</strong><span role="status">{collecting ? 'Incomplete transcript' : a.isGenerating || a.pipelineStatus?.stage === 'generating' ? 'Generating answer' : readyAnswer ? 'Answer ready' : questionAtTop ? 'Review question' : 'Listening'}</span></div>
+        <p className="question-review__text">{questionAtTop || 'The latest recognized question will appear here.'}</p>
+        <div className="question-review__controls">
+          {questionAtTop && !collecting && <button type="button" className="btn btn--xs" onClick={() => setQuestionEdit(questionEdit === null ? questionAtTop : null)}>{questionEdit === null ? 'Edit question' : 'Cancel edit'}</button>}
+          {readyAnswer && <button type="button" className="btn btn--primary question-review__ready" onClick={openReadyAnswer} aria-keyshortcuts="Enter"><Icon name="check" size={15} /> ANSWER READY — PRESS <kbd>Enter</kbd> TO VIEW</button>}
+        </div>
+        {questionEdit !== null && <div className="row"><textarea className="input" rows={2} aria-label="Edit recognized question" value={questionEdit} onChange={e => setQuestionEdit(e.target.value)} maxLength={4000} /><button type="button" className="btn btn--primary" disabled={!questionEdit.trim() || a.isGenerating} onClick={onGenerateNow}>Generate</button></div>}
+      </section>
 
       {a.notice && (
         <div className={`notice notice--${a.notice.kind}`} role={a.notice.kind === 'error' ? 'alert' : 'status'}>
@@ -598,19 +630,7 @@ export default function App() {
         </div>
       )}
 
-      {answerFocused ? (
-        <main className="answer-focus">
-          {answerPanel}
-          {answerTranscriptOpen && (
-            <aside id="answer-transcript" className="answer-focus__transcript" aria-label="Live transcript">
-              {transcript}
-              <button type="button" className="icon-btn icon-btn--sm answer-focus__close-transcript" onClick={() => setAnswerTranscriptOpen(false)} aria-label="Hide transcript">
-                <Icon name="close" size={14} />
-              </button>
-            </aside>
-          )}
-        </main>
-      ) : expanded ? (
+      {expanded ? (
         <div className="workspace">
           {leftCollapsed ? (
             <div className="rail">
@@ -637,6 +657,7 @@ export default function App() {
 
           <main className="centre">
             {answerPanel}
+            {answerTranscriptOpen && <aside id="answer-transcript" className="answer-focus__transcript" aria-label="Live transcript">{transcript}<button type="button" className="icon-btn icon-btn--sm answer-focus__close-transcript" onClick={() => setAnswerTranscriptOpen(false)} aria-label="Hide transcript"><Icon name="close" size={14} /></button></aside>}
             {askBar}
           </main>
 
@@ -669,6 +690,7 @@ export default function App() {
             {compactTab === 'answer' && (
               <>
                 {answerPanel}
+                {answerTranscriptOpen && <aside id="answer-transcript" className="answer-focus__transcript" aria-label="Live transcript">{transcript}<button type="button" className="icon-btn icon-btn--sm answer-focus__close-transcript" onClick={() => setAnswerTranscriptOpen(false)} aria-label="Hide transcript"><Icon name="close" size={14} /></button></aside>}
                 {askBar}
               </>
             )}
@@ -687,6 +709,8 @@ export default function App() {
           </nav>
         </>
       )}
+
+      </div>
 
       {/* One polite live region for status changes. Streamed answer text is never announced. */}
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">

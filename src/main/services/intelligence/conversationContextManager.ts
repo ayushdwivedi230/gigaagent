@@ -28,11 +28,11 @@ export class ConversationContextManager {
     const turn: ConversationTurn = {
       id: `turn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       speaker,
-      text: text.trim(),
+      text: text.trim().slice(0, 2000),
       intent: intentMeta?.intent,
       detectedQuestion: intentMeta?.detectedQuestion,
       timestamp: new Date().toISOString(),
-      aiResponse: aiResponse?.trim(),
+      aiResponse: aiResponse?.trim().slice(0, 1600),
       programmingLanguage: intentMeta?.programmingLanguage,
     };
 
@@ -49,7 +49,7 @@ export class ConversationContextManager {
 
       // If this is a new standalone topic (not a follow up), update topic
       if (!intentMeta.isFollowUp && intentMeta.relevantEntities.length > 0) {
-        this.activeTopic = intentMeta.relevantEntities.join(', ');
+        this.activeTopic = intentMeta.relevantEntities.join(', ').slice(0, 500);
       }
       if (intentMeta.primaryCategory) {
         const summaryTag = this.activeTopic ? `${intentMeta.primaryCategory}: ${this.activeTopic}` : intentMeta.primaryCategory;
@@ -61,15 +61,23 @@ export class ConversationContextManager {
 
       // Track entities
       for (const ent of intentMeta.relevantEntities) {
-        this.importantEntities.set(ent, ent);
+        const bounded = ent.slice(0, 160);
+        this.importantEntities.delete(bounded);
+        this.importantEntities.set(bounded, bounded);
+        if (this.importantEntities.size > 50) {
+          const oldest = this.importantEntities.keys().next().value;
+          if (oldest !== undefined) this.importantEntities.delete(oldest);
+        }
       }
 
       // Question tracking
       if (intentMeta.needsAnswer && !aiResponse) {
-        this.unresolvedQuestions.push(intentMeta.detectedQuestion);
+        const question = intentMeta.detectedQuestion.slice(0, 1000);
+        if (!this.unresolvedQuestions.includes(question)) this.unresolvedQuestions.push(question);
+        if (this.unresolvedQuestions.length > 20) this.unresolvedQuestions.shift();
       } else if (aiResponse) {
         // Pop resolved question
-        const idx = this.unresolvedQuestions.indexOf(intentMeta.detectedQuestion);
+        const idx = this.unresolvedQuestions.indexOf(intentMeta.detectedQuestion.slice(0, 1000));
         if (idx !== -1) {
           this.unresolvedQuestions.splice(idx, 1);
         }

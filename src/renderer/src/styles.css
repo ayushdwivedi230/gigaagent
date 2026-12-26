@@ -597,3 +597,28 @@ button.card:hover { border-color: var(--border-strong); background: var(--surfac
 .speakerbar__item-sample { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tline__role-select { opacity: 0; margin-left: auto; min-height: 1.25rem; padding: 0 0.25rem; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-size: 0.6875rem; }
 .tline:hover .tline__role-select, .tline:focus-within .tline__role-select { opacity: 1; }
+
+/* Dedicated, in-window practice reader. The original workspace stays mounted. */
+.reader-workspace { display: contents; }
+.reader-workspace[hidden] { display: none !important; }
+.question-review { flex: 0 0 auto; display: grid; gap: 5px; padding: 8px 12px; border-bottom: 1px solid var(--border); max-height: 35%; overflow: auto; }
+.question-review__header, .question-review__controls { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.question-review__header span { font-size:var(--fs-xs); color:var(--text-2); }
+.question-review__text { margin:0; overflow-wrap:anywhere; font-weight:600; }
+.question-review__ready { font-weight:700; gap:6px; margin-left:auto; }
+.question-review__ready kbd, .full-answer-reader kbd { font-size:var(--fs-xs); border:1px solid currentColor; padding:1px 5px; border-radius:4px; }
+.full-answer-reader { flex:1; min-height:0; min-width:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; background:var(--surface); }
+.full-answer-reader__header, .full-answer-reader__footer { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 12px; border-bottom:1px solid var(--border); }
+.full-answer-reader__footer { border-top:1px solid var(--border); border-bottom:0; justify-content:center; }
+.full-answer-reader__status { margin-left:auto; font-size:var(--fs-xs); color:var(--text-2); }
+.full-answer-reader__viewport { min-width:0; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.full-answer-reader .md { font-size:clamp(1rem, 2.4cqi, 1.15rem); line-height:1.65; }
+.full-answer-reader .md-code, .full-answer-reader .md-table { max-width:100%; }
+
+.centre, .compact { position:relative; }
+.question-review__ready { white-space:normal; text-align:left; }
+
+.code-token--keyword { color:var(--accent); font-weight:600; }
+.code-token--string { color:var(--ok); }
+.code-token--comment { color:var(--text-3); font-style:italic; }
+.code-token--number { color:var(--warn); }

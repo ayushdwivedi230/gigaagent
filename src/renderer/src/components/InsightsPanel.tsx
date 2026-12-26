@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { formatClock } from '@shared/format';
 import { toolsForMode } from '@shared/modeTools';
 import { MODE_LABELS } from '@shared/types';
@@ -24,6 +24,8 @@ const TYPE_LABEL: Record<SuggestionItem['type'], string> = { answer_tip: 'Answer
 export const InsightsPanel = memo(function InsightsPanel({ mode, snapshot, answers, activeId, busy, finalLines, onRunTool, onSelect }: InsightsPanelProps) {
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const searched = useMemo(() => { const q = search.trim().toLocaleLowerCase(); return q ? answers.filter(item => [item.title, item.question, item.content].some(v => v?.toLocaleLowerCase().includes(q))) : answers; }, [answers, search]);
   const tools = toolsForMode(mode);
   const session = snapshot.activeSession;
   const elapsed = useElapsed(session?.startedAt ?? null);
@@ -74,11 +76,12 @@ export const InsightsPanel = memo(function InsightsPanel({ mode, snapshot, answe
         <h3 className="section-title">
           Answers &amp; insights <span className="panel__count">{answers.length}</span>
         </h3>
-        {answers.length === 0 ? (
-          <p className="muted">Answers, tips and tool results from this run collect here.</p>
+        {answers.length > 0 && <input className="input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search questions and answers" aria-label="Search questions and answers" />}
+        {searched.length === 0 ? (
+          <p className="muted">{search.trim() ? 'No matching answers.' : 'Answers, tips and tool results from this run collect here.'}</p>
         ) : (
           <ul className="cards">
-            {answers.map((a) => (
+            {searched.map((a) => (
               <li key={a.id}>
                 <button type="button" className={`card${a.id === activeId ? ' card--active' : ''}`} onClick={() => onSelect(a)} aria-current={a.id === activeId ? 'true' : undefined}>
                   <span className="card__kind">
